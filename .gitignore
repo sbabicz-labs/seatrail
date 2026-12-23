@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+.serena/
+.DS_Store
+dist/
+*.sqlite*
+*.keychain*
+*.xcuserstate

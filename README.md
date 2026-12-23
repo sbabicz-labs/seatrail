@@ -1,0 +1,106 @@
+# Sealtrail
+
+**Give each recipient a different copy.** When a file turns up elsewhere, drop it into Sealtrail to see which copy you issued, to whom and when.
+
+[Download for macOS](https://github.com/sbabicz-labs/seatrail/releases/latest) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Design and tests](docs/design.md)
+
+![The Mac app previews a tiled field report and prepares two separately marked copies for fictional recipients.](docs/compose.png)
+
+Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLite vault. Recipients open the files in their usual apps. No server, account, tracking pixels or network callbacks.
+
+**A match identifies the assigned copy.** The file may have passed through several hands. Even an exact match cannot establish who disclosed it. Sealtrail supports investigations and deterrence. Exported files are readable and can be copied, edited and forwarded.
+
+## Try it in a minute
+
+1. Open Sealtrail and choose **Explore with sample files**. The sample vault lives in memory. Use the supplied fictional documents because the records disappear when you leave.
+2. Open the field report and choose **Create copies**. Enter one recipient per line. Check the first preview, then export to an empty folder.
+3. In **Issued copies**, check which file belongs to each recipient. **Share** opens the macOS share sheet for that file. You decide what to send and where.
+4. Rename one of the exported files in Finder. Drop it into **Trace a copy**. Try a screenshot that includes the QR seal, then compare the results.
+
+![A local trace identifies the assigned copy and explains the limits of the match.](docs/matched.png)
+
+| Result | What you learned |
+| --- | --- |
+| Exact copy found | The file's SHA-256 matches a verified, signed issuance record. Renaming leaves that match intact. |
+| Trace code found | A recovered or manually entered code matches a record. A code can be transplanted. Check the document and distribution history independently. |
+| Multiple marks found | Review all the candidates. Never select a recipient based on the first match. |
+| Original, unknown or no match | No recipient can be assigned from the available evidence. Try the original file, a clearer image or a complete visible code. |
+
+## Install
+
+The [universal ZIP](https://github.com/sbabicz-labs/seatrail/releases/latest) contains one app for Apple silicon and Intel. **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
+
+To verify a release with a recent GitHub CLI, start in an empty folder and run the commands below. Stop if any check fails.
+
+```sh
+set -e
+repo=sbabicz-labs/seatrail
+tag=v1.0.0
+gh release verify "$tag" -R "$repo"
+gh release download "$tag" -R "$repo"
+for asset in Sealtrail-1.0.0-macOS-universal.zip Sealtrail-1.0.0.cdx.json source.cdx.json SHA256SUMS
+do
+  gh release verify-asset "$tag" "$asset" -R "$repo"
+done
+shasum -a 256 -c SHA256SUMS
+ditto -x -k Sealtrail-1.0.0-macOS-universal.zip .
+codesign --verify --strict --all-architectures Sealtrail.app
+```
+
+Move `Sealtrail.app` to Applications. For a local build, select Xcode 27.1, clone this repository and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
+
+## Create a lasting vault
+
+Choose your key storage once during setup. The app generates an ML-KEM-1024 key pair and an ML-DSA-87 key pair. Each copy gets a fresh encapsulation, 32 random bytes from macOS and a short, public 96-bit identifier. **Regenerate** changes the pending code. The signed assignment and private key material stay on the sender's Mac.
+
+| Option | How it works |
+| --- | --- |
+| Secure Enclave | Device-bound CryptoKit keys on supported Macs. The login Keychain holds the separate vault key. |
+| Mac Keychain | Software post-quantum keys encrypted in the vault. The login Keychain holds the vault key. |
+| YubiKey · PIV | An existing compatible smart-card key wraps the vault key in the login Keychain. The post-quantum keys remain software keys. Setup tests a wrap and unwrap before accepting the token. |
+
+[View the setup screen](docs/setup.png). Keep the original Mac, login Keychain and any required token. A database backup alone is insufficient. There is no recovery password or key migration in this version. See [storage and recovery](SECURITY.md#storage-and-recovery) before using real documents.
+
+## Choose a mark
+
+Drag originals into **Documents** or press **⌘O**. Files are copied into the vault. Check the output in the intended reading app before distributing. The default **Fine print** shows the code alone. Printing the recipient's name requires an explicit choice. For privacy, use an alias.
+
+| Input | Styles | What changes |
+| --- | --- | --- |
+| PDF | Invisible, Fine print, QR seal, Tiled | Pages are redrawn. Visible styles add a bottom margin. Links become static. Flatten forms and annotations first. |
+| PNG, JPEG, HEIC, HEIF, WebP, TIFF, GIF, BMP | All four | Single-frame input becomes an sRGB PNG. A metadata tag and, where possible, subtle pixel changes carry the code. |
+| DOCX | Invisible, Fine print | Bookmark and document properties, with optional footer text. Review pagination. |
+| PPTX | Invisible, Fine print | A hidden or visible shape per slide and document properties. Check for overlap. |
+| XLSX | Invisible, Fine print | A hidden defined name and document properties. Optional footers appear in print layout. |
+| UTF-8 TXT, Markdown, RTF | Fine print | A final line carries the code. RTF is re-encoded. |
+
+**QR seal** carries only the code. **Tiled** repeats the label across the content and includes a QR footer. Prefer these for screenshots and paper. **Invisible** avoids a visible label. Metadata stripping, format conversion, cropping, transcription and printing may defeat marks. Pixel changes may be perceptible. For unsupported formats, export an unprotected, flattened PDF first.
+
+Files must be regular local files up to 64 MiB. Additional [format limits](docs/design.md#file-handling) apply. Removing an original keeps its issued copies. **Forget this copy** deletes its local record and stored bytes, which removes the recipient lookup. Previously exported files stay in place. **⌘R** refreshes the library and **⌘L** closes the open vault.
+
+## Command line
+
+Use the same app bundle for both interfaces. With the app in Applications, set `tool=/Applications/Sealtrail.app/Contents/MacOS/Sealtrail`. For a source build, set `tool=./dist/sealtrail`.
+
+```sh
+"$tool" --help
+# On first use only, if you haven't already created a vault in the app
+"$tool" init software
+"$tool" keys
+"$tool" add report.pdf
+"$tool" list
+mkdir -m 700 outgoing
+"$tool" issue report.pdf --to "Harbor East" --to "Harbor West" --style qr --out outgoing
+"$tool" copies
+"$tool" trace recovered.pdf
+```
+
+Use `init enclave` for Secure Enclave. For a provisioned PIV card, list compatible public key fingerprints with `tokens` and use `init piv FINGERPRINT`. The app never writes to a card slot. Hardware support depends on the key, driver and token policies.
+
+- `issue` accepts a path or the document ID from `list`. Repeated imports of identical bytes reuse the stored original. Styles are `hidden`, `footer`, `qr` and `tiled`. Add `--named` to display the recipient on a visible mark.
+- `trace --code CODE` looks up a complete `ST-` code. `export CODE --out DIRECTORY` recovers a saved copy, including after an interrupted export. Use an existing directory. Files are never overwritten.
+- Results use JSON Lines. Trace exits with `0` for one or more known matches, `2` for no known match and `1` for an error. Inspect `matches`, each `exact` flag and `unknown` before drawing conclusions. Names and codes can appear in shell history, process arguments and output.
+
+## Project
+
+See the [research and test notes](docs/design.md), [release process and supply chain](RELEASE.md) and [MIT license](LICENSE). [Public issues](https://github.com/sbabicz-labs/seatrail/issues/new/choose) are the sole feedback channel. Use synthetic examples only. Read [the security guidance](SECURITY.md) before posting.

@@ -1,0 +1,57 @@
+name: Draft release
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: sealtrail-draft
+  cancel-in-progress: false
+jobs:
+  stage:
+    if: github.repository == 'sbabicz-labs/seatrail' && github.ref == 'refs/heads/main'
+    runs-on: nscloud-macos-goldengate-arm64-4x7
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - name: Verify the exact public head and build the release
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init -q .
+          git -c credential.helper= fetch --no-tags -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          scripts/release.sh
+      - name: Check CI and stage a new draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=$GITHUB_REPOSITORY
+          base="repos/$repo"
+          test "$(gh api "$base/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh run list -R "$repo" -w ci.yml -b main -c "$GITHUB_SHA" -L 1 --json conclusion --jq '.[0].conclusion')" = success
+          tag="v$(dist/sealtrail --version)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          refs=$(git ls-remote --refs "$GITHUB_SERVER_URL/$repo.git" "refs/tags/$tag")
+          test -z "$refs"
+          gh api --paginate "$base/releases" | jq -es --arg tag "$tag" 'all(.[][]; .tag_name != $tag)'
+          zip="Sealtrail-${tag#v}-macOS-universal.zip"
+          bom="Sealtrail-${tag#v}.cdx.json"
+          {
+            echo "Sealtrail $tag for macOS 26 or later. Includes the GUI and CLI for Apple silicon and Intel."
+            echo
+            echo "Built from [$GITHUB_SHA]($GITHUB_SERVER_URL/$repo/commit/$GITHUB_SHA) on [Namespace]($GITHUB_SERVER_URL/$repo/actions/runs/$GITHUB_RUN_ID). Ad-hoc signed, without Developer ID notarization."
+            echo
+            echo "See the [installation and verification instructions]($GITHUB_SERVER_URL/$repo#install)."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" -R "$repo" --target "$GITHUB_SHA" --draft --title "Sealtrail $tag" \
+            --notes-file "$RUNNER_TEMP/notes.md" "dist/$zip" "dist/$bom"
+          gh release view "$tag" -R "$repo" --json isDraft,targetCommitish,assets > "$RUNNER_TEMP/draft.json"
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and (.assets|length == 2)' "$RUNNER_TEMP/draft.json"
+          jq -r '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' "$RUNNER_TEMP/draft.json" | sort > "$RUNNER_TEMP/stored"
+          sort dist/SHA256SUMS | diff -u - "$RUNNER_TEMP/stored"

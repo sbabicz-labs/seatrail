@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    if: github.repository == 'sbabicz-labs/seatrail' && github.ref == 'refs/heads/main'
+    runs-on: nscloud-macos-goldengate-arm64-4x7
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - name: Fetch the triggering public commit without credentials
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git init -q .
+          git -c credential.helper= fetch --no-tags -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check policy, run tests and verify the universal archive and SBOM
+        run: scripts/release.sh

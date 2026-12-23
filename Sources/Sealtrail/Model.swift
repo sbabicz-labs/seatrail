@@ -1,0 +1,190 @@
+import CryptoKit
+import Foundation
+
+struct Problem: LocalizedError, Equatable {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+
+    static let invalid = Problem("This file is damaged, protected or unsupported. Try an unprotected copy.")
+    static let tooLarge = Problem("File exceeds a processing limit. Use a smaller document.")
+    static let vault = Problem("Could not verify the vault. Use the original Mac and key. No data was reset.")
+    static let missing = Problem("This item is no longer in your library.")
+    static let marked = Problem("This file already has a Sealtrail mark. Trace it or use the original.")
+}
+
+extension Data {
+    var digest: Data { Data(SHA256.hash(data: self)) }
+    var hex: String { map { String(format: "%02X", $0) }.joined() }
+    static let fileLimit = 64 * 1024 * 1024
+
+    static func readFile(_ url: URL) throws -> Data {
+        guard url.isFileURL else { throw Problem.invalid }
+        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw Problem("Choose a readable local file, not a symbolic link.") }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(file.fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            throw Problem.invalid
+        }
+        guard info.st_size <= fileLimit else { throw Problem.tooLarge }
+        guard let data = try file.read(upToCount: fileLimit + 1), !data.isEmpty else { throw Problem.invalid }
+        guard data.count <= fileLimit else { throw Problem.tooLarge }
+        guard data.count == info.st_size else { throw Problem("This file changed during import. Try again.") }
+        return data
+    }
+
+    func exportPrivately(to url: URL) throws {
+        guard url.isFileURL else { throw Problem.invalid }
+        let stage = url.deletingLastPathComponent().appending(path: ".sealtrail-" + UUID().uuidString)
+        let descriptor = open(stage.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Problem("Choose a writable export folder.") }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try file.write(contentsOf: self)
+            try file.synchronize()
+            try file.close()
+            guard renamex_np(stage.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
+                throw Problem("Could not save the copy. Check the destination and choose a folder without an existing copy.")
+            }
+        } catch {
+            unlink(stage.path)
+            throw error
+        }
+    }
+}
+
+enum Format: String, Codable, CaseIterable {
+    case pdf, png, jpg, jpeg, heic, heif, webp, tiff, tif, bmp, gif
+    case docx, pptx, xlsx, txt, md, rtf
+
+    var image: Bool {
+        switch self {
+        case .pdf, .docx, .pptx, .xlsx, .txt, .md, .rtf: false
+        default: true
+        }
+    }
+
+    var output: Format { image ? .png : self }
+    var styles: [Style] {
+        switch self {
+        case .txt, .md, .rtf: [.footer]
+        case .docx, .pptx, .xlsx: [.hidden, .footer]
+        default: Style.allCases
+        }
+    }
+}
+
+enum Style: String, Codable, CaseIterable, Identifiable {
+    case hidden, footer, qr, tiled
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .hidden: "Invisible"
+        case .footer: "Fine print"
+        case .qr: "QR seal"
+        case .tiled: "Tiled"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .hidden: "eye.slash"
+        case .footer: "text.alignright"
+        case .qr: "qrcode"
+        case .tiled: "square.grid.3x3"
+        }
+    }
+}
+
+struct Options: Codable, Equatable {
+    var style: Style = .footer
+    var named = false
+
+    func validate(for format: Format) throws {
+        guard format.styles.contains(style), !(style == .hidden && named) else {
+            throw Problem("Choose a supported mark for this file. Invisible copies cannot display a name.")
+        }
+    }
+}
+
+func checkedName(_ value: String) throws -> String {
+    let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let forbidden = CharacterSet.controlCharacters.union(.newlines).union(.illegalCharacters)
+    guard !name.isEmpty, name.count <= 64, name.utf8.count <= 256,
+          name.rangeOfCharacter(from: forbidden) == nil else {
+        throw Problem("Enter a recipient name or alias of 1–64 characters on one line.")
+    }
+    return name
+}
+
+struct Mark: Codable, Equatable {
+    let code: String
+    let recipient: String
+    let options: Options
+    var label: String { options.named ? "\(recipient)  ·  \(code)" : code }
+
+    static func codes(in text: String) -> Set<String> {
+        let pattern = #"(?i)\bST(?:[-\s]?[0-9A-F]{6}){4}\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var codes = Set<String>()
+        regex.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { match, _, stop in
+            guard let match, let range = Range(match.range, in: text) else { return }
+            let hex = text[range].dropFirst(2).filter(\.isHexDigit).uppercased()
+            codes.insert(Self.format(hex))
+            if codes.count > 64 { stop.pointee = true }
+        }
+        return codes
+    }
+
+    static func format(_ hex: String) -> String {
+        var result = "ST"
+        for (i, ch) in hex.enumerated() {
+            if i.isMultiple(of: 6) { result.append("-") }
+            result.append(ch)
+        }
+        return result
+    }
+}
+
+struct Document: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let format: Format
+    let size: Int
+    let added: Date
+    let digest: Data
+}
+
+struct Receipt: Codable, Identifiable, Equatable {
+    let document: Document
+    let mark: Mark
+    let issued: Date
+    let digest: Data
+    var pixels: RasterSize?
+    var id: String { mark.code }
+    var filename: String {
+        let stem = mark.options.style == .hidden ? "Copy-" + digest.prefix(6).hex : mark.code
+        return "\(stem).\(document.format.output.rawValue)"
+    }
+}
+
+struct Match: Identifiable, Equatable, Encodable {
+    let receipt: Receipt
+    let exact: Bool
+    var id: String { receipt.id }
+}
+
+struct Finding: Equatable, Encodable {
+    var matches: [Match]
+    var unknown: Set<String>
+    var original: Document?
+
+    var title: String {
+        if matches.count + unknown.count > 1 { return "Multiple marks found" }
+        if let first = matches.first { return first.exact ? "Exact copy found" : "Trace code found" }
+        if !unknown.isEmpty { return "Unknown trace code" }
+        if original != nil { return "Original document" }
+        return "No match found"
+    }
+}
