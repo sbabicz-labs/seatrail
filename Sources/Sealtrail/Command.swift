@@ -62,7 +62,12 @@ enum Sealtrail {
             print(help)
             return 0
         case "--version":
-            print(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development")
+            // Launching through a CLI symlink can give Bundle.main the link's directory.
+            let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+            let app = executable.resolvingSymlinksInPath()
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let bundle = app.pathExtension == "app" ? Bundle(url: app) : Bundle.main
+            print(bundle?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development")
             return 0
         case "tokens":
             for token in try TokenKey.available() { try emit(["fingerprint": token.id]) }

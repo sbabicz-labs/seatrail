@@ -6,7 +6,7 @@ scripts/policy.sh
 xcrun swift test -Xswiftc -warnings-as-errors
 scripts/build.sh
 version=$(dist/sealtrail --version)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 zip="Sealtrail-$version-macOS-universal.zip"
 bom="Sealtrail-$version.cdx.json"
 ditto -c -k --keepParent --norsrc --noextattr --noacl dist/Sealtrail.app "dist/$zip"

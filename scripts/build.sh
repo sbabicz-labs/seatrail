@@ -19,6 +19,8 @@ cp Resources/Sealtrail.icns "$contents/Resources/"
 codesign --force --sign - --options runtime --timestamp=none "$app"
 codesign --verify --strict --all-architectures "$app"
 test "$(xcrun lipo -archs "$bin" | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64"
-test "$("$bin" --version)" = "$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+test "$("$bin" --version)" = "$version"
 "$bin" --help | grep -q 'trace FILE'
 ln -sfn Sealtrail.app/Contents/MacOS/Sealtrail "$out/sealtrail"
+test "$("$out/sealtrail" --version)" = "$version"
