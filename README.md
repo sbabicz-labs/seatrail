@@ -2,7 +2,7 @@
 
 **Give each recipient a different copy.** When a file turns up elsewhere, drop it into Sealtrail to see which copy you issued, to whom and when.
 
-[Download for macOS](https://github.com/sbabicz-labs/seatrail/releases/latest) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Design and tests](docs/design.md)
+[Download v1.0.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/Sealtrail-1.0.0-macOS-universal.zip) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Design and tests](docs/design.md)
 
 ![The Mac app previews a tiled field report and prepares two separately marked copies for fictional recipients.](docs/compose.png)
 
@@ -28,26 +28,45 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 
 ## Install
 
-The [universal ZIP](https://github.com/sbabicz-labs/seatrail/releases/latest) contains one app for Apple silicon and Intel. **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
+[Sealtrail 1.0.0](https://github.com/sbabicz-labs/seatrail/releases/tag/v1.0.0) is a universal app for Apple silicon and Intel, built from [commit 5439501](https://github.com/sbabicz-labs/seatrail/commit/5439501d1ed551c9339e0a88e538bab6d8f58e30). **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
 
-To verify a release with a recent GitHub CLI, start in an empty folder and run the commands below. Stop if any check fails.
+In an **empty folder**, download the ZIP, verify the pinned SHA-256 and extract it using macOS tools. Stop if any check fails.
 
 ```sh
-set -e
-repo=sbabicz-labs/seatrail
-tag=v1.0.0
-gh release verify "$tag" -R "$repo"
-gh release download "$tag" -R "$repo"
-for asset in Sealtrail-1.0.0-macOS-universal.zip Sealtrail-1.0.0.cdx.json source.cdx.json SHA256SUMS
-do
-  gh release verify-asset "$tag" "$asset" -R "$repo"
-done
-shasum -a 256 -c SHA256SUMS
-ditto -x -k Sealtrail-1.0.0-macOS-universal.zip .
-codesign --verify --strict --all-architectures Sealtrail.app
+(
+  set -e
+  zip=Sealtrail-1.0.0-macOS-universal.zip
+  curl --disable --fail --location --proto '=https' --output "$zip" \
+    "https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/$zip"
+  printf '%s  %s\n' '67eb56d56b05b9bffa35b4051570cb29f48d7bbf32017d9efafcde45f27047b1' "$zip" | shasum -a 256 -c -
+  ditto -x -k "$zip" .
+  codesign --verify --strict --all-architectures Sealtrail.app
+)
 ```
 
-Move `Sealtrail.app` to Applications. For a local build, select Xcode 27.1, clone this repository and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
+Move `Sealtrail.app` to Applications. To build locally, select Xcode 27.1, clone the repository, check out `5439501d1ed551c9339e0a88e538bab6d8f58e30` and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
+
+<details>
+<summary>Verify the immutable release and all four assets using GitHub CLI</summary>
+
+Use a recent GitHub CLI in a separate empty directory. [GitHub's release attestation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) binds the tag, commit and uploaded files. The [app SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/Sealtrail-1.0.0.cdx.json) covers the ZIP, bundled files and direct macOS load commands. The [source SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/source.cdx.json) records the source scan.
+
+```sh
+(
+  set -e
+  repo=sbabicz-labs/seatrail
+  tag=v1.0.0
+  gh release verify "$tag" -R "$repo"
+  gh release download "$tag" -R "$repo"
+  for asset in Sealtrail-1.0.0-macOS-universal.zip Sealtrail-1.0.0.cdx.json source.cdx.json SHA256SUMS
+  do
+    gh release verify-asset "$tag" "$asset" -R "$repo"
+  done
+  shasum -a 256 -c SHA256SUMS
+)
+```
+
+</details>
 
 ## Create a lasting vault
 
