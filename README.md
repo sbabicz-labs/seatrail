@@ -2,9 +2,12 @@
 
 **Give each recipient a different copy.** When a file turns up elsewhere, drop it into Sealtrail to see which copy you issued, to whom and when.
 
-[Download v1.1.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/Sealtrail-1.1.0-macOS-universal.zip) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
+[Download v1.1.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/Sealtrail-1.1.0-macOS-universal.zip) · [Install](#install) · [YubiKeys](#yubikey-compatibility) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
 
-![The Mac app previews a tiled field report with layered recovery and two fictional recipients.](docs/compose.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/setup.png">
+  <img src="docs/sealtrail.gif" alt="Sealtrail opens on the fingerprint welcome screen, creates two sample copies of a field report, then matches a cropped JPEG to the copy issued to Harbor East.">
+</picture>
 
 Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLite vault. Recipients open the files in their usual apps. No server, account, tracking pixels or network callbacks.
 
@@ -13,7 +16,7 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 ## Try it in a minute
 
 1. Open Sealtrail and choose **Explore with sample files**. The sample vault lives in memory. Use the supplied fictional documents because the records disappear when you leave.
-2. Open the field report and choose **Create copies**. Enter one recipient per line. Check the first preview, then export to an empty folder.
+2. Open the field report and choose **Create copies**. Enter one recipient per line. Check the [first copy preview](docs/compose.png), then export to an empty folder.
 3. In **Issued copies**, check which file belongs to each recipient. **Share** opens the macOS share sheet for that file. You decide what to send and where.
 4. Rename one of the exported files in Finder. Drop it into **Trace a copy**. Try a screenshot that includes a faint page seal and excludes the footer, then compare the results.
 5. Open **Pilot programme.txt**, choose **Create copies** and select **No label**. This turns on **Layered recovery**. Export a copy. Open the exported text, copy several paragraphs and choose **Trace copied text** in **Trace a copy**.
@@ -82,6 +85,27 @@ Choose your key storage once during setup. The app generates an ML-KEM-1024 key 
 | YubiKey · PIV | An existing compatible smart-card key wraps the vault key in the login Keychain. The post-quantum keys remain software keys. Setup tests a wrap and unwrap before accepting the token. |
 
 [View the setup screen](docs/setup.png). Keep the original Mac, login Keychain and any required token. A database backup alone is insufficient. There is no recovery password or key migration in this version. See [storage and recovery](SECURITY.md#storage-and-recovery) before using real documents.
+
+### YubiKey compatibility
+
+Choose a YubiKey with [PIV smart card support](https://docs.yubico.com/software/yubikey/tools/authenticator/auth-guide/piv-certificates.html). The fingerprint on the welcome screen is artwork. Sealtrail doesn’t require a fingerprint reader.
+
+| Family | PIV support |
+| --- | --- |
+| [YubiKey 5 Series](https://www.yubico.com/products/identifying-your-yubikey/) | 5 NFC, 5C NFC, 5C, 5 Nano, 5C Nano and 5Ci, plus the 5 FIPS and 5 CSPN series. |
+| [YubiKey Bio Series](https://www.yubico.com/products/yubikey-bio-series/) | **Multi-protocol Edition** supports PIV. **FIDO Edition** does not. |
+| YubiKey 4 Series and YubiKey NEO | Both support PIV. |
+| [Security Key Series by Yubico](https://www.yubico.com/products/security-key/) | No PIV support. These keys are FIDO-only. |
+
+**Check your key before creating a vault.** Connect it over USB, select **YubiKey · PIV** in setup and click **Refresh**. With Sealtrail installed in Applications, the same check is available in Terminal.
+
+```sh
+/Applications/Sealtrail.app/Contents/MacOS/Sealtrail tokens
+```
+
+macOS must see a [compatible decryption key](docs/design.md#from-document-to-receipt) and its certificate, typically in [slot 9D (Key Management)](https://docs.yubico.com/yesdk/users-manual/application-piv/slots.html). A listed fingerprint identifies a candidate public key. During setup, Sealtrail wraps the vault key and checks that the token can unwrap it. Sealtrail never creates or replaces keys on the card.
+
+The table reflects Yubico’s specifications. [Testing](docs/design.md#verification-notes) covered software-generated RSA and EC keys. Physical YubiKeys remain untested.
 
 ## Choose a mark
 
