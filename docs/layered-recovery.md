@@ -16,6 +16,18 @@ Use **Create copies → Layered recovery** or add `--layered` to `issue`. It is 
 
 A sender can use **Trace a copy → Trace copied text** to inspect plain text once, directly from the clipboard. A file preserves more evidence, especially character spacing. For a scanned page, keep the highest-resolution image available. Preserve the original recovered bytes separately.
 
+## Why these techniques
+
+Each channel preserves a different part of a copy. A screenshot can retain page seals while losing file properties. Pasting into another editor can preserve word spaces or list order while losing a visible footer. Use more than one channel when the document allows it.
+
+| Technique considered | Decision for this version |
+| --- | --- |
+| [Word and line shifts](https://tnlandforms.us/cns04/brassil95electronic.pdf) | Anchor spacing to neighboring words. Paragraphs can move without forcing every later decision to change. |
+| [Character shape changes](https://www.cs.columbia.edu/cg/fontcode/) | FontCode uses small changes to glyph shapes. Sealtrail leaves the fonts alone. Recovering a custom shape would depend on the rendered typeface and a separate detector. |
+| Letter swaps, [look-alike characters](https://www.unicode.org/reports/tr39/) and [automatic synonym changes](https://www.cerias.purdue.edu/assets/pdf/bibtex_archive/2007-38.pdf) | A name, reference or instruction must keep its spelling and meaning. Whole-item order is an explicit choice for interchangeable entries. |
+| [Print and scan watermarking](https://www.mdpi.com/1424-8220/23/17/7365) | Repeated symbols provide a way to test optical recovery on screen. Use a visible QR footer for paper and test your printer and scanner with sample pages. Physical capture remains unverified. |
+| [Collusion-resistant fingerprint codes](https://pure.tue.nl/ws/files/3635874/899776697960455.pdf) | These require a model for combining copies, a code design and a calibrated decoder. Sealtrail reports conflicting evidence when it can detect it. It cannot reliably identify the people behind a combined copy. |
+
 ## How the pieces fit
 
 ### Recipient-specific choices
@@ -78,6 +90,7 @@ Run `make test` on a Mac with the [pinned toolchain](../RELEASE.md#what-is-pinne
 | Trial | Observed result |
 | --- | --- |
 | 90 distinct positions from the TXT passage | NFKC retained 90 matching count signals. A reordered five-line excerpt retained 112 signals across width and count. Edited and uppercased text matched 168 of 170. Uniform whitespace produced no match. |
+| 64 assignments of one passage in the same vault | For every copy, the first five lines in reverse order and the full text after NFKC normalization each returned just that assignment. All 128 checks matched. None of the 8,064 comparisons with other assignments matched. Unmarked and uniformly spaced controls returned no match. |
 | Plain text converted to searchable PDFs with Core Text | 192 of 192 marked conversions matched. No matches in 192 unmarked and 192 different-copy comparisons. One passage, 24 assignments per font, cycling 10, 12, 14 and 16 points. |
 | Optical trials | Seven backgrounds passed all 24 assignments on each of the original raster, center half-width and half-height crop, JPEG at quality 0.8 and two-thirds resize. A dense multicolored noise pattern failed every optical check, including initial readback. |
 | Office round trips | python-docx 1.2.0, python-pptx 1.0.2 and openpyxl 3.1.5 opened and saved a report, a slide deck and two workbooks. All four traced. Word and slide prose still matched after extraction as plain text. |

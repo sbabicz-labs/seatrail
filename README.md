@@ -2,15 +2,13 @@
 
 **Give each recipient a different copy.** When a file turns up elsewhere, drop it into Sealtrail to see which copy you issued, to whom and when.
 
-[Download v1.0.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/Sealtrail-1.0.0-macOS-universal.zip) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
+[Download v1.1.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/Sealtrail-1.1.0-macOS-universal.zip) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
 
 ![The Mac app previews a tiled field report with layered recovery and two fictional recipients.](docs/compose.png)
 
 Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLite vault. Recipients open the files in their usual apps. No server, account, tracking pixels or network callbacks.
 
 **A match identifies the assigned copy.** The file may have passed through several hands. Even an exact match cannot establish who disclosed it. Sealtrail supports investigations and deterrence. Exported files are readable and can be copied, edited and forwarded.
-
-> Layered recovery and the CLI demo require version 1.1.0. For verified downloads and checksums, see the [current installation instructions](https://github.com/sbabicz-labs/seatrail/blob/main/README.md#install). Earlier builds can read their own trace codes.
 
 ## Try it in a minute
 
@@ -33,37 +31,37 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 
 ## Install
 
-[Sealtrail 1.0.0](https://github.com/sbabicz-labs/seatrail/releases/tag/v1.0.0) is a universal app for Apple silicon and Intel, built from [commit 5439501](https://github.com/sbabicz-labs/seatrail/commit/5439501d1ed551c9339e0a88e538bab6d8f58e30). **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
+[Sealtrail 1.1.0](https://github.com/sbabicz-labs/seatrail/releases/tag/v1.1.0) is a universal app for Apple silicon and Intel, built from [commit 6c7d31e](https://github.com/sbabicz-labs/seatrail/commit/6c7d31ed43883d41b0d2b6836b36da15f060219a). **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
 
 In an **empty folder**, download the ZIP, verify the pinned SHA-256 and extract it using macOS tools. Stop if any check fails.
 
 ```sh
 (
   set -e
-  zip=Sealtrail-1.0.0-macOS-universal.zip
+  zip=Sealtrail-1.1.0-macOS-universal.zip
   curl --disable --fail --location --proto '=https' --output "$zip" \
-    "https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/$zip"
-  printf '%s  %s\n' '67eb56d56b05b9bffa35b4051570cb29f48d7bbf32017d9efafcde45f27047b1' "$zip" | shasum -a 256 -c -
+    "https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/$zip"
+  printf '%s  %s\n' 'd59e19be2808472421afbb7a5eecc1821eb8c91aefe8d66f9aacec4666248ef6' "$zip" | shasum -a 256 -c -
   ditto -x -k "$zip" .
   codesign --verify --strict --all-architectures Sealtrail.app
 )
 ```
 
-Move `Sealtrail.app` to Applications. To build locally, select Xcode 27.1, clone the repository, check out `5439501d1ed551c9339e0a88e538bab6d8f58e30` and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
+Move `Sealtrail.app` to Applications. To build locally, select Xcode 27.1, clone the repository, check out `6c7d31ed43883d41b0d2b6836b36da15f060219a` and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
 
 <details>
 <summary>Verify the immutable release and all four assets using GitHub CLI</summary>
 
-Use a recent GitHub CLI in a separate empty directory. [GitHub's release attestation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) binds the tag, commit and uploaded files. The [app SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/Sealtrail-1.0.0.cdx.json) covers the ZIP, bundled files and direct macOS load commands. The [source SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/source.cdx.json) records the source scan.
+Use a recent GitHub CLI in a separate empty directory. [GitHub's release attestation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) binds the tag, commit and uploaded files. The [app SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/Sealtrail-1.1.0.cdx.json) covers the ZIP, bundled files and direct macOS load commands. The [source SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/source.cdx.json) records the source scan.
 
 ```sh
 (
   set -e
   repo=sbabicz-labs/seatrail
-  tag=v1.0.0
+  tag=v1.1.0
   gh release verify "$tag" -R "$repo"
   gh release download "$tag" -R "$repo"
-  for asset in Sealtrail-1.0.0-macOS-universal.zip Sealtrail-1.0.0.cdx.json source.cdx.json SHA256SUMS
+  for asset in Sealtrail-1.1.0-macOS-universal.zip Sealtrail-1.1.0.cdx.json source.cdx.json SHA256SUMS
   do
     gh release verify-asset "$tag" "$asset" -R "$repo"
   done
