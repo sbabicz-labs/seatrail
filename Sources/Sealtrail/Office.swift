@@ -6,7 +6,7 @@ private let sheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 private let slide = "http://schemas.openxmlformats.org/presentationml/2006/main"
 private let drawing = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
-private extension XMLElement {
+extension XMLElement {
     func elements(_ name: String) throws -> [XMLElement] {
         try nodes(forXPath: ".//*[local-name()='\(name)']").compactMap { $0 as? XMLElement }
     }
@@ -73,8 +73,9 @@ struct Office {
         return result
     }
 
-    mutating func marked(_ mark: Mark) throws -> Data {
+    mutating func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
         try addKeywords(mark.code)
+        if let plan { try addRecovery(plan) }
         switch format {
         case .docx: try markWord(mark)
         case .xlsx: try markSheets(mark)
@@ -84,27 +85,32 @@ struct Office {
         return try zip.encoded()
     }
 
-    private mutating func addKeywords(_ code: String) throws {
-        let path = "docProps/core.xml"
-        let ns = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
-        let properties: XMLElement
+    private mutating func properties(at path: String, type: String, content: String, xml: String) throws -> XMLElement {
         if zip.parts[path] == nil {
-            properties = try XMLElement(xmlString: #"<cp:coreProperties xmlns:cp="\#(ns)"/>"#)
+            let properties = try XMLElement(xmlString: xml)
             let rels = try part("_rels/.rels")
             let types = try part("[Content_Types].xml")
-            let type = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"
             guard try !rels.elements("Relationship").contains(where: {
                 $0.attribute(forName: "Type")?.stringValue == type
             }) else { throw Problem.invalid }
             rels.addChild(try XMLElement(xmlString:
                 #"<Relationship Id="rId\#(UUID().uuidString)" Type="\#(type)" Target="\#(path)"/>"#))
             types.addChild(try XMLElement(xmlString:
-                #"<Override PartName="/\#(path)" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#))
+                #"<Override PartName="/\#(path)" ContentType="\#(content)"/>"#))
             save(rels, at: "_rels/.rels")
             save(types, at: "[Content_Types].xml")
-        } else {
-            properties = try part(path)
+            return properties
         }
+        return try part(path)
+    }
+
+    private mutating func addKeywords(_ code: String) throws {
+        let path = "docProps/core.xml"
+        let ns = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+        let properties = try properties(at: path,
+            type: "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
+            content: "application/vnd.openxmlformats-package.core-properties+xml",
+            xml: #"<cp:coreProperties xmlns:cp="\#(ns)"/>"#)
         if let keywords = properties.child("keywords") {
             keywords.stringValue = (keywords.stringValue ?? "") + " " + code
         } else {
@@ -259,6 +265,70 @@ struct Office {
             shape.child("txBody")?.child("p")?.child("r")?.child("t")?.stringValue = mark.label
             tree.insert(shape, before: ["extLst"])
             save(root, at: path)
+        }
+    }
+}
+
+private let customPath = "docProps/custom.xml"
+private let customNS = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+
+extension Office {
+    private var bodyParts: [String] {
+        if format == .docx { return [main] }
+        let prefix = format == .pptx ? "ppt/slides/" : "xl/worksheets/"
+        return zip.parts.keys.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".xml") }.sorted()
+    }
+
+    private mutating func addRecovery(_ plan: LayerPlan) throws {
+        let tag = plan.tag(optical: false)
+        let root = try properties(at: customPath, type: office + "/custom-properties",
+            content: "application/vnd.openxmlformats-officedocument.custom-properties+xml",
+            xml: #"<Properties xmlns="\#(customNS)"/>"#)
+        guard root.uri == customNS, root.localName == "Properties" else { throw Problem.invalid }
+        let items = try root.elements("property")
+        let highest = items.compactMap { Int($0.attribute(forName: "pid")?.stringValue ?? "") }.max() ?? 1
+        guard highest >= 1, highest < Int32.max, !items.contains(where: {
+            $0.attribute(forName: "name")?.stringValue?.lowercased() == "sealtrail"
+        }) else { throw Problem("The custom properties conflict with Sealtrail. Use the original file.") }
+        root.addChild(try XMLElement(xmlString: """
+            <property xmlns="\(customNS)" fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="\(highest + 1)" name="Sealtrail">
+            <vt:lpwstr xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">\(tag)</vt:lpwstr></property>
+            """))
+        save(root, at: customPath)
+        let paths = bodyParts
+        guard !paths.isEmpty else { throw Problem.invalid }
+        for path in paths {
+            let body = try part(path)
+            guard let comment = XMLNode.comment(withStringValue: tag) as? XMLNode else { throw Problem.invalid }
+            body.addChild(comment)
+            if format != .xlsx {
+                try OfficeSpacing(uri: format == .docx ? word : drawing).mark(body, plan: plan)
+            }
+            save(body, at: path)
+        }
+    }
+
+    func readEvidence(into evidence: inout LayerEvidence) throws {
+        if zip.parts[customPath] != nil {
+            for item in try part(customPath).elements("property") where item.uri == customNS {
+                if let tag = item.child("lpwstr")?.stringValue, LayerEvidence.isTag(tag) {
+                    evidence.tags.insert(tag)
+                    guard evidence.tags.count <= 64 else { throw Problem.tooLarge }
+                }
+            }
+        }
+        for path in bodyParts {
+            if format == .xlsx, zip.parts[path]?.range(of: Data("SLX1-".utf8)) == nil { continue }
+            let body = try part(path)
+            for node in body.children ?? [] where node.kind == .comment {
+                if let tag = node.stringValue, LayerEvidence.isTag(tag) {
+                    evidence.tags.insert(tag)
+                    guard evidence.tags.count <= 64 else { throw Problem.tooLarge }
+                }
+            }
+            if format != .xlsx {
+                try OfficeSpacing(uri: format == .docx ? word : drawing).read(body, into: &evidence)
+            }
         }
     }
 }

@@ -1,7 +1,14 @@
 import AppKit
 import Foundation
 
+struct Inspection {
+    var codes = Set<String>()
+    var evidence = LayerEvidence()
+    var pixels: RasterSize?
+}
+
 struct Codec {
+    static let textLimit = 8 << 20
     let data: Data
     let format: Format
 
@@ -21,48 +28,96 @@ struct Codec {
     }
 
     private func text() throws -> String {
-        guard data.count <= 8 << 20, let string = String(data: data, encoding: .utf8),
+        guard data.count <= Self.textLimit, let string = String(data: data, encoding: .utf8),
               !string.contains("\u{0}") else { throw Problem.invalid }
         return string
     }
 
     private func richText() throws -> NSMutableAttributedString {
-        guard data.count <= 8 << 20, data.starts(with: Data(#"{\rtf"#.utf8)),
+        guard data.count <= Self.textLimit, data.starts(with: Data(#"{\rtf"#.utf8)),
               let value = NSMutableAttributedString(rtf: data, documentAttributes: nil) else { throw Problem.invalid }
         return value
     }
 
-    func codes(thorough: Bool = false) throws -> Set<String> {
-        switch format {
-        case .pdf: try Paper(data).codes(thorough: thorough)
-        case .docx, .pptx, .xlsx: try Office(data, format: format).codes
-        case .txt, .md: try Mark.codes(in: text())
-        case .rtf: try Mark.codes(in: richText().string)
-        default: try Picture(data).codes(thorough: thorough)
-        }
+    func excerpt(order: [Data]) throws -> String? {
+        guard format.text else { return nil }
+        let body = try format == .rtf ? richText().string : text()
+        return ListOrder.preview(body, order: order) ?? String(body.prefix(4096))
     }
 
-    func marked(_ mark: Mark) throws -> Data {
+    func codes(thorough: Bool = false) throws -> Set<String> {
+        try inspect(thorough: thorough).codes
+    }
+
+    func inspect(thorough: Bool = false, layered: Bool = false, sizes: [RasterSize] = []) throws -> Inspection {
+        var result = Inspection()
+        func readRows(_ text: String) { ListOrder.read(text, into: &result.evidence.order) }
+        switch format {
+        case .pdf:
+            let paper = try Paper(data)
+            result.codes = try paper.codes(thorough: thorough, layered: layered, readRows: readRows)
+            if thorough && layered { paper.readText(into: &result.evidence) }
+        case .docx, .pptx, .xlsx:
+            let document = try Office(data, format: format)
+            result.codes = document.codes
+            if layered { try document.readEvidence(into: &result.evidence) }
+        case .txt, .md:
+            let string = try text()
+            result.codes = Mark.codes(in: string)
+            if layered {
+                WordSpacing.read(string, into: &result.evidence)
+                readRows(string)
+            }
+        case .rtf:
+            let value = try richText()
+            result.codes = Mark.codes(in: value.string)
+            if layered {
+                WordSpacing.readRTF(value, into: &result.evidence)
+                readRows(value.string)
+            }
+        default:
+            let picture = try Picture(data)
+            result.pixels = RasterSize(width: picture.image.width, height: picture.image.height)
+            result.codes = try picture.codes(thorough: thorough, layered: layered, sizes: sizes, readRows: readRows)
+        }
+        for tag in result.codes where LayerEvidence.isTag(tag) {
+            result.evidence.tags.insert(tag)
+            result.codes.remove(tag)
+        }
+        return result
+    }
+
+    func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
+        guard (mark.options.layered == true) == (plan != nil) else { throw Problem.vault }
         try mark.options.validate(for: format)
         let result: Data
         switch format {
-        case .pdf: result = try Paper(data).marked(mark)
+        case .pdf: result = try Paper(data).marked(mark, plan: plan)
         case .docx, .pptx, .xlsx:
             var document = try Office(data, format: format)
-            result = try document.marked(mark)
+            result = try document.marked(mark, plan: plan)
         case .txt, .md:
             var label = mark.label
             if format == .md {
                 label = label.map { c in c.isPunctuation || c.isSymbol ? "\\\(c)" : String(c) }.joined()
                 label = label.replacingOccurrences(of: "\\-", with: "-")
             }
-            result = try Data((text() + "\n\n" + label + "\n").utf8)
+            var body = try text()
+            if let plan {
+                if mark.options.shuffleList == true {
+                    body = try ListOrder.shuffled(body, plan: plan, markdown: format == .md)
+                }
+                body = WordSpacing.marked(body, plan: plan, markdown: format == .md)
+            }
+            if mark.options.style != .hidden { body += "\n\n" + label + "\n" }
+            result = Data(body.utf8)
         case .rtf:
             let value = try richText()
-            value.append(NSAttributedString(string: "\n\n" + mark.label))
+            if let plan { WordSpacing.markRTF(value, plan: plan) }
+            if mark.options.style != .hidden { value.append(NSAttributedString(string: "\n\n" + mark.label)) }
             result = try value.data(from: NSRange(location: 0, length: value.length),
                                     documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-        default: result = try Picture(data).marked(mark)
+        default: result = try Picture(data).marked(mark, plan: plan)
         }
         guard result.count <= Data.fileLimit else { throw Problem.tooLarge }
         return result

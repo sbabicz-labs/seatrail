@@ -211,7 +211,7 @@ struct Inspector: View {
                         Image(systemName: "person.crop.circle").foregroundStyle(Color.sea)
                         Text(copy.mark.recipient).font(.label(13)).lineLimit(1)
                         Spacer()
-                        Text(copy.mark.options.style.title).font(.system(size: 12.5)).foregroundStyle(Color.muted)
+                        Text(copy.mark.options.caption).font(.system(size: 12.5)).foregroundStyle(Color.muted)
                     }
                 }
             }

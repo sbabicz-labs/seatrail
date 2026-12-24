@@ -40,7 +40,7 @@ struct Picture {
         return ctx
     }
 
-    func marked(_ mark: Mark) throws -> Data {
+    func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
         let w = image.width
         let h = image.height
         let band = Int(Imprint.band(mark.options.style, width: CGFloat(w)))
@@ -52,6 +52,9 @@ struct Picture {
         if band > 0 {
             try Imprint.draw(mark, in: ctx, size: CGSize(width: w, height: h + band), band: CGFloat(band))
         }
+        if let plan {
+            try PageSeal(plan).draw(in: ctx, box: CGRect(x: 0, y: band, width: w, height: h), pdf: false, background: image)
+        }
         let output = NSMutableData()
         guard let stamped = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)
@@ -62,7 +65,8 @@ struct Picture {
         return output as Data
     }
 
-    func codes(thorough: Bool, sizes: [RasterSize] = []) throws -> Set<String> {
+    func codes(thorough: Bool, layered: Bool = false, sizes: [RasterSize] = [],
+               readRows: (String) -> Void = { _ in }) throws -> Set<String> {
         var result = tags
         let w = image.width
         let h = image.height
@@ -77,7 +81,9 @@ struct Picture {
         }
         if thorough {
             result.formUnion(try rescaledCodes(sizes))
-            result.formUnion(Self.visibleCodes(image, text: result.isEmpty))
+        }
+        if thorough || layered {
+            result.formUnion(Self.visibleCodes(image, text: thorough && result.isEmpty, layered: layered, readRows: readRows))
         }
         return result
     }
@@ -108,24 +114,51 @@ struct Picture {
         return result
     }
 
-    static func visibleCodes(_ image: CGImage, text: Bool = true) -> Set<String> {
+    // Subtract neutral ink before scanning the complementary tints in a page seal.
+    private static func chroma(_ image: CGImage) -> CGImage? {
+        let scale = min(1, 2000 / Double(max(image.width, image.height)))
+        let w = Int(Double(image.width) * scale)
+        let h = Int(Double(image.height) * scale)
+        guard let ctx = try? canvas(w, h), let p = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.flush()
+        for i in stride(from: 0, to: w * h * 4, by: 4) {
+            let signal = 2 * Int(p[i + 1]) - Int(p[i]) - Int(p[i + 2])
+            let level = UInt8(clamping: 128 + 8 * signal)
+            p[i] = level
+            p[i + 1] = level
+            p[i + 2] = level
+            p[i + 3] = 255
+        }
+        return ctx.makeImage()
+    }
+
+    static func visibleCodes(_ image: CGImage, text: Bool = true, layered: Bool = false,
+                             readRows: (String) -> Void = { _ in }) -> Set<String> {
         var found = Set<String>()
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        let handler = VNImageRequestHandler(cgImage: image)
-        if (try? handler.perform([request])) != nil {
+        func scan(_ image: CGImage) {
+            let request = VNDetectBarcodesRequest()
+            request.symbologies = [.qr]
+            guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return }
             for barcode in request.results ?? [] {
-                found.formUnion(Mark.codes(in: barcode.payloadStringValue ?? ""))
+                guard let value = barcode.payloadStringValue else { continue }
+                if layered && value.hasPrefix("SLV1-") && LayerEvidence.isTag(value) { found.insert(value) }
+                found.formUnion(Mark.codes(in: value))
             }
         }
-        if text && found.isEmpty {
+        scan(image)
+        if layered, !found.contains(where: LayerEvidence.isTag), let contrast = chroma(image) { scan(contrast) }
+        if text && !found.contains(where: { $0.hasPrefix("ST-") }) {
+            let handler = VNImageRequestHandler(cgImage: image)
             let ocr = VNRecognizeTextRequest()
             ocr.recognitionLevel = .accurate
             ocr.usesLanguageCorrection = false
             ocr.recognitionLanguages = ["en-US"]
             if (try? handler.perform([ocr])) != nil {
                 for block in ocr.results ?? [] {
-                    for line in block.topCandidates(3) { found.formUnion(Mark.codes(in: line.string)) }
+                    let lines = block.topCandidates(3)
+                    if layered, let first = lines.first { readRows(first.string) }
+                    for line in lines { found.formUnion(Mark.codes(in: line.string)) }
                 }
             }
         }

@@ -67,10 +67,10 @@ enum Format: String, Codable, CaseIterable {
     }
 
     var output: Format { image ? .png : self }
+    var text: Bool { self == .txt || self == .md || self == .rtf }
     var styles: [Style] {
         switch self {
-        case .txt, .md, .rtf: [.footer]
-        case .docx, .pptx, .xlsx: [.hidden, .footer]
+        case .txt, .md, .rtf, .docx, .pptx, .xlsx: [.hidden, .footer]
         default: Style.allCases
         }
     }
@@ -100,10 +100,24 @@ enum Style: String, Codable, CaseIterable, Identifiable {
 struct Options: Codable, Equatable {
     var style: Style = .footer
     var named = false
+    var layered: Bool?
+    var shuffleList: Bool?
+
+    var caption: String {
+        if shuffleList == true { return "Shuffled list" }
+        if layered != true { return style.title }
+        return (style == .hidden ? "No label" : style.title) + " + layers"
+    }
 
     func validate(for format: Format) throws {
+        if shuffleList == true && (layered != true || (format != .txt && format != .md)) {
+            throw Problem("Shuffling an unordered list requires layered recovery on a TXT or Markdown file.")
+        }
+        if format.text && style == .hidden && layered != true {
+            throw Problem("Hidden text requires layered recovery. Use --layered or choose Fine print.")
+        }
         guard format.styles.contains(style), !(style == .hidden && named) else {
-            throw Problem("Choose a supported mark for this file. Invisible copies cannot display a name.")
+            throw Problem("Choose a supported mark for this file. A hidden style cannot display a name.")
         }
     }
 }
@@ -162,6 +176,7 @@ struct Receipt: Codable, Identifiable, Equatable {
     let issued: Date
     let digest: Data
     var pixels: RasterSize?
+    var recovery: RecoveryReport?
     var id: String { mark.code }
     var filename: String {
         let stem = mark.options.style == .hidden ? "Copy-" + digest.prefix(6).hex : mark.code
@@ -172,6 +187,8 @@ struct Receipt: Codable, Identifiable, Equatable {
 struct Match: Identifiable, Equatable, Encodable {
     let receipt: Receipt
     let exact: Bool
+    var recovery: RecoveryReport?
+    var codeMatched: Bool?
     var id: String { receipt.id }
 }
 
@@ -182,7 +199,11 @@ struct Finding: Equatable, Encodable {
 
     var title: String {
         if matches.count + unknown.count > 1 { return "Multiple marks found" }
-        if let first = matches.first { return first.exact ? "Exact copy found" : "Trace code found" }
+        if let first = matches.first {
+            if first.exact { return "Exact copy found" }
+            if first.recovery != nil { return "Recovery marks found" }
+            return "Trace code found"
+        }
         if !unknown.isEmpty { return "Unknown trace code" }
         if original != nil { return "Original document" }
         return "No match found"

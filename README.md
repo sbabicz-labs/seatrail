@@ -2,20 +2,24 @@
 
 **Give each recipient a different copy.** When a file turns up elsewhere, drop it into Sealtrail to see which copy you issued, to whom and when.
 
-[Download v1.0.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/Sealtrail-1.0.0-macOS-universal.zip) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Design and tests](docs/design.md)
+[Download v1.0.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.0.0/Sealtrail-1.0.0-macOS-universal.zip) · [Install](#install) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
 
-![The Mac app previews a tiled field report and prepares two separately marked copies for fictional recipients.](docs/compose.png)
+![The Mac app previews a tiled field report with layered recovery and two fictional recipients.](docs/compose.png)
 
 Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLite vault. Recipients open the files in their usual apps. No server, account, tracking pixels or network callbacks.
 
 **A match identifies the assigned copy.** The file may have passed through several hands. Even an exact match cannot establish who disclosed it. Sealtrail supports investigations and deterrence. Exported files are readable and can be copied, edited and forwarded.
+
+> Layered recovery and the CLI demo require version 1.1.0. For verified downloads and checksums, see the [current installation instructions](https://github.com/sbabicz-labs/seatrail/blob/main/README.md#install). Earlier builds can read their own trace codes.
 
 ## Try it in a minute
 
 1. Open Sealtrail and choose **Explore with sample files**. The sample vault lives in memory. Use the supplied fictional documents because the records disappear when you leave.
 2. Open the field report and choose **Create copies**. Enter one recipient per line. Check the first preview, then export to an empty folder.
 3. In **Issued copies**, check which file belongs to each recipient. **Share** opens the macOS share sheet for that file. You decide what to send and where.
-4. Rename one of the exported files in Finder. Drop it into **Trace a copy**. Try a screenshot that includes the QR seal, then compare the results.
+4. Rename one of the exported files in Finder. Drop it into **Trace a copy**. Try a screenshot that includes a faint page seal and excludes the footer, then compare the results.
+5. Open **Pilot programme.txt**, choose **Create copies** and select **No label**. This turns on **Layered recovery**. Export a copy. Open the exported text, copy several paragraphs and choose **Trace copied text** in **Trace a copy**.
+6. Try the same sample with [list shuffling](docs/layered-recovery.md#optional-list-order). Copy just the field inventory, remove the bullet symbols and keep each entry on its own line. Trace the copied text again.
 
 ![A local trace identifies the assigned copy and explains the limits of the match.](docs/matched.png)
 
@@ -23,6 +27,7 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 | --- | --- |
 | Exact copy found | The file's SHA-256 matches a verified, signed issuance record. Renaming leaves that match intact. |
 | Trace code found | A recovered or manually entered code matches a record. A code can be transplanted. Check the document and distribution history independently. |
+| Recovery marks found | A page seal, Office identifier, spacing pattern or list order matches a signed record. The file may have changed. |
 | Multiple marks found | Review all the candidates. Never select a recipient based on the first match. |
 | Original, unknown or no match | No recipient can be assigned from the available evidence. Try the original file, a clearer image or a complete visible code. |
 
@@ -91,15 +96,28 @@ Drag originals into **Documents** or press **⌘O**. Files are copied into the v
 | DOCX | Invisible, Fine print | Bookmark and document properties, with optional footer text. Review pagination. |
 | PPTX | Invisible, Fine print | A hidden or visible shape per slide and document properties. Check for overlap. |
 | XLSX | Invisible, Fine print | A hidden defined name and document properties. Optional footers appear in print layout. |
-| UTF-8 TXT, Markdown, RTF | Fine print | A final line carries the code. RTF is re-encoded. |
+| UTF-8 TXT, Markdown, RTF | Fine print, No label with layers | Fine print adds the code at the end. RTF is re-encoded. |
 
 **QR seal** carries only the code. **Tiled** repeats the label across the content and includes a QR footer. Prefer these for screenshots and paper. **Invisible** avoids a visible label. Metadata stripping, format conversion, cropping, transcription and printing may defeat marks. Pixel changes may be perceptible. For unsupported formats, export an unprotected, flattened PDF first.
 
 Files must be regular local files up to 64 MiB. Additional [format limits](docs/design.md#file-handling) apply. Removing an original keeps its issued copies. **Forget this copy** deletes its local record and stored bytes, which removes the recipient lookup. Previously exported files stay in place. **⌘R** refreshes the library and **⌘L** closes the open vault.
 
+### Layered recovery
+
+Turn on **Layered recovery** when you expect an excerpt, edited copy or screenshot. Check the first preview for the marks Sealtrail could read back. Each recipient gets a fresh pattern. **No label** omits a printed code or name. Spacing changes and page seals can still be visible.
+
+- **PDFs and images** get faint QR seals inside the content, positioned to avoid busy areas. They carry a random identifier. The footer remains independent.
+- **Text, Word and PowerPoint** can carry patterns in inter-word spaces and character spacing. They can affect wrapping, search and accessibility. Use ordinary prose. Keep layers off for exact text, source code and layout-sensitive material.
+- **Office files** also get a separate identifier in file properties and document structure. Spreadsheet cells and formulas stay intact.
+- **Optional list shuffling** varies the first eligible TXT or Markdown bullet list. Use only for 20–512 interchangeable entries. Review the order before sharing. Keep it off for rankings, instructions and chronology.
+
+If the copy cannot be verified, Sealtrail stops before saving it. Retyping, formatting cleanup or combining several copies can erase or mislead a trace. See [how the layers work, test results and limits](docs/layered-recovery.md).
+
 ## Command line
 
 Use the same app bundle for both interfaces. With the app in Applications, set `tool=/Applications/Sealtrail.app/Contents/MacOS/Sealtrail`. For a source build, set `tool=./dist/sealtrail`.
+
+Run `"$tool" demo` to try a trace without setup. The app issues a fictional inventory in memory, removes its bullets and normalizes spaces. Look for `listItems` in the match. The demo leaves your vault and Keychain untouched.
 
 ```sh
 "$tool" --help
@@ -109,16 +127,25 @@ Use the same app bundle for both interfaces. With the app in Applications, set `
 "$tool" add report.pdf
 "$tool" list
 mkdir -m 700 outgoing
-"$tool" issue report.pdf --to "Harbor East" --to "Harbor West" --style qr --out outgoing
+"$tool" issue report.pdf --to "Harbor East" --to "Harbor West" --style qr --layered --out outgoing
 "$tool" copies
 "$tool" trace recovered.pdf
+```
+
+For a long text document, you can issue a copy with no printed code and check a recovered excerpt from standard input.
+
+```sh
+"$tool" issue memo.txt --to "Review group" --style hidden --layered --out outgoing
+"$tool" trace - < excerpt.txt
+# Only if the inventory order has no meaning
+"$tool" issue kit.md --to "Field team" --layered --shuffle-list --out outgoing
 ```
 
 Use `init enclave` for Secure Enclave. For a provisioned PIV card, list compatible public key fingerprints with `tokens` and use `init piv FINGERPRINT`. The app never writes to a card slot. Hardware support depends on the key, driver and token policies.
 
 - `issue` accepts a path or the document ID from `list`. Repeated imports of identical bytes reuse the stored original. Styles are `hidden`, `footer`, `qr` and `tiled`. Add `--named` to display the recipient on a visible mark.
-- `trace --code CODE` looks up a complete `ST-` code. `export CODE --out DIRECTORY` recovers a saved copy, including after an interrupted export. Use an existing directory. Files are never overwritten.
-- Results use JSON Lines. Trace exits with `0` for one or more known matches, `2` for no known match and `1` for an error. Inspect `matches`, each `exact` flag and `unknown` before drawing conclusions. Names and codes can appear in shell history, process arguments and output.
+- `trace --code CODE` looks up a complete `ST-` code or `SLV1-` page seal. `export CODE --out DIRECTORY` recovers a saved copy, including after an interrupted export. Use an existing directory. Files are never overwritten.
+- Results use JSON Lines. Trace exits with `0` for one or more known matches, `2` for no known match and `1` for an error. Inspect `matches`, each `exact` flag, any `recovery` counts and `unknown` before drawing conclusions. The receipt describes issuance. The match describes evidence in the recovered file. Names and codes can appear in shell history, process arguments and output.
 
 ## Project
 

@@ -12,6 +12,7 @@ Sealtrail records the assignment you enter. It does not verify a recipient's ide
 
 - An **exact match** links the bytes to a signed local record through SHA-256. Anyone with access to those bytes could have disclosed them.
 - A **code match** links a public identifier to a record. A third party can remove, transplant or combine marks. A photographed page or extracted code alone is weak evidence.
+- A **layered match** links a pattern or identifier to the signed observations for a copy. Patterns can be lost, imitated, moved or mixed. A signal count measures agreement between positions. It says nothing about intent. Check [the thresholds and limitations](docs/layered-recovery.md).
 - A **negative result** does not show that a file was never issued. Another vault, a forgotten record or a transformation may explain it.
 
 Keep the recovered bytes unchanged and record how and when you obtained them. Compare the original, the issued copy, distribution logs and access history before taking action. Treat contradictions as unresolved. Never use a trace on its own to accuse a person.
@@ -26,6 +27,7 @@ The master key lives in a non-synchronizing login Keychain item. In Secure Encla
 - Protect the Mac account, its Keychain, encrypted backups and any token. A copy of SQLite by itself cannot restore access. There is no cloud recovery, escrow, automatic rotation or supported migration between protection modes. Never delete the Keychain item to resolve a prompt.
 - **⌘L** closes the app's workspace and releases the vault. The login Keychain may remain unlocked. Lock the Mac when leaving it unattended. Rebuilds or upgrades can prompt for Keychain access again. Verify the binary before granting it.
 - Treat exports as plaintext. The share sheet sends a file only through the service you choose. Avoid shared or synchronized folders unless intended. Keep names out of visible marks and CLI arguments when possible. File metadata, print previews, terminal output, other apps and clipboard history may expose sensitive data.
+- Layered recovery can change wrapping, exact search, accessibility and layout. The list option changes the sequence of whole bullet items. Restrict it to explicitly unordered items. **Trace copied text** reads the clipboard only when selected and does not save the pasted passage in the vault.
 - Removing a document leaves its issued records intact. Forgetting an issued copy removes its local mapping and stored copy. Neither operation recalls an export or securely erases backups.
 
 ## Trust boundaries

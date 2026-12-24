@@ -43,12 +43,12 @@ actor Vault {
         try db.list("original", as: Document.self).sorted { $0.added > $1.added }
     }
 
-    private func receipts() throws -> [Receipt] {
-        try db.list("issued", as: Proof.self).map(keys.verify).sorted { $0.issued > $1.issued }
+    private func history() throws -> [Proof.Claim] {
+        try db.list("issued", as: Proof.self).map(keys.checkedClaim).sorted { $0.receipt.issued > $1.receipt.issued }
     }
 
     func library() throws -> Library {
-        try Library(documents: documents(), receipts: receipts(), mode: keys.mode, fingerprint: keys.fingerprint)
+        try Library(documents: documents(), receipts: history().map(\.receipt), mode: keys.mode, fingerprint: keys.fingerprint)
     }
 
     func add(url: URL) throws -> Document {
@@ -58,7 +58,11 @@ actor Vault {
     func add(_ input: Codec, name: String) throws -> Document {
         let digest = input.data.digest
         if let existing = try documents().first(where: { $0.digest == digest }) { return existing }
-        guard try input.codes().isEmpty else { throw Problem.marked }
+        let scan = try input.inspect(layered: true)
+        guard scan.codes.isEmpty && scan.evidence.tags.isEmpty else { throw Problem.marked }
+        if !scan.evidence.isEmpty, try !Self.find(scan, in: history()).matches.isEmpty {
+            throw Problem.marked
+        }
         let document = Document(id: UUID().uuidString, name: name, format: input.format,
                                 size: input.data.count, added: .now, digest: digest)
         try db.insert("original", id: document.id, info: document, content: input.data)
@@ -81,41 +85,53 @@ actor Vault {
         return try Codec(bytes, as: document.format)
     }
 
+    func render(_ document: Document, mark: Mark, stamp: Stamp) throws -> (Codec, RasterSize?, LayerEvidence?) {
+        guard stamp.code == mark.code else { throw Problem.vault }
+        let plan = mark.options.layered == true ? try keys.layers(for: stamp) : nil
+        let bytes = try original(document).marked(mark, plan: plan)
+        let copy = try Codec(bytes, as: document.format.output)
+        let scan = try copy.inspect(layered: plan != nil)
+        let hiddenText = document.format.text && mark.options.style == .hidden
+        guard scan.codes == (hiddenText ? [] : [mark.code]) else {
+            throw Problem("Could not read the mark back. No copy was saved.")
+        }
+        return (copy, scan.pixels, try plan?.checked(scan.evidence))
+    }
+
     func issue(_ document: Document, to name: String, options: Options, stamp draft: Stamp? = nil) throws -> Receipt {
         let name = try checkedName(name)
         let stamp = try draft ?? keys.generate()
         let mark = Mark(code: stamp.code, recipient: name, options: options)
-        let bytes = try original(document).marked(mark)
-        var receipt = Receipt(document: document, mark: mark, issued: .now, digest: bytes.digest)
-        let codes: Set<String>
-        if document.format.image {
-            let picture = try Picture(bytes)
-            receipt.pixels = RasterSize(width: picture.image.width, height: picture.image.height)
-            codes = try picture.codes(thorough: false)
-        } else {
-            codes = try Codec(bytes, as: document.format.output).codes()
-        }
-        let proof = try keys.sign(receipt, stamp: stamp)
-        guard try keys.verify(proof) == receipt, codes == [mark.code]
-        else { throw Problem("Could not read the mark back. No copy was saved.") }
-        try db.insert("issued", id: receipt.id, info: proof, content: bytes)
+        let (copy, pixels, evidence) = try render(document, mark: mark, stamp: stamp)
+        var receipt = Receipt(document: document, mark: mark, issued: .now, digest: copy.data.digest)
+        receipt.pixels = pixels
+        receipt.recovery = evidence.map { $0.compare($0) }
+        let proof = try keys.sign(receipt, stamp: stamp, evidence: evidence)
+        guard try keys.verify(proof) == receipt else { throw Problem.vault }
+        try db.insert("issued", id: receipt.id, info: proof, content: copy.data)
         return receipt
     }
 
-    func export(_ receipt: Receipt, to url: URL) throws {
+    func issuedBytes(_ receipt: Receipt) throws -> Data {
         let data = try db.content("issued", id: receipt.id)
         guard data.digest == receipt.digest else { throw Problem.vault }
-        try data.exportPrivately(to: url)
+        return data
+    }
+
+    func export(_ receipt: Receipt, to url: URL) throws {
+        try issuedBytes(receipt).exportPrivately(to: url)
     }
 
     func trace(url: URL) throws -> Finding {
         let bytes = try Data.readFile(url)
         let digest = bytes.digest
-        let history = try receipts()
-        if let exact = history.first(where: { $0.digest == digest }) {
+        let records = try history()
+        if let exact = records.first(where: { $0.receipt.digest == digest })?.receipt {
             return Finding(matches: [Match(receipt: exact, exact: true)], unknown: [], original: nil)
         }
-        let original = try documents().first { $0.digest == digest }
+        if let original = try documents().first(where: { $0.digest == digest }) {
+            return Finding(matches: [], unknown: [], original: original)
+        }
         let format: Format
         if bytes.starts(with: Data("%PDF-".utf8)) { format = .pdf }
         else if bytes.starts(with: [0x50, 0x4b, 0x03, 0x04]) {
@@ -124,26 +140,47 @@ actor Vault {
             else if parts["xl/workbook.xml"] != nil { format = .xlsx }
             else { format = .pptx }
         } else if bytes.starts(with: Data(#"{\rtf"#.utf8)) { format = .rtf }
-        else if ["txt", "md"].contains(url.pathExtension.lowercased()) { format = .txt }
-        else { format = .png }
-        var codes: Set<String>
-        if format.image {
-            let image = try Picture(bytes)
-            codes = try image.codes(thorough: true, sizes: history.compactMap(\.pixels))
-        } else {
-            codes = try Codec(bytes, as: format).codes(thorough: true)
+        else if ["txt", "md"].contains(url.pathExtension.lowercased()) ||
+            (bytes.count <= Codec.textLimit && !bytes.contains(0) && String(data: bytes, encoding: .utf8) != nil) {
+            format = .txt
         }
-        return Self.find(codes, in: history, original: original)
+        else { format = .png }
+        let scan = try Codec(bytes, as: format).inspect(thorough: true, layered: true,
+                                                       sizes: records.compactMap(\.receipt.pixels))
+        return Self.find(scan, in: records)
+    }
+
+    func trace(excerpt: Data) throws -> Finding {
+        let scan = try Codec(excerpt, as: .txt).inspect(layered: true)
+        return try Self.find(scan, in: history())
     }
 
     func trace(code: String) throws -> Finding {
-        let codes = Mark.codes(in: code)
-        guard !codes.isEmpty else { throw Problem("Paste a full trace code, starting with ST-.") }
-        return try Self.find(codes, in: receipts(), original: nil)
+        guard code.utf8.count <= Codec.textLimit else { throw Problem.tooLarge }
+        let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        var scan = Inspection(codes: Mark.codes(in: text))
+        let tag = text.uppercased()
+        if LayerEvidence.isTag(tag) { scan.evidence.tags.insert(tag) }
+        guard !scan.codes.isEmpty || !scan.evidence.tags.isEmpty else {
+            throw Problem("Paste a full trace code or page seal.")
+        }
+        return try Self.find(scan, in: history())
     }
 
-    private static func find(_ codes: Set<String>, in history: [Receipt], original: Document?) -> Finding {
-        let matches = history.filter { codes.contains($0.id) }.map { Match(receipt: $0, exact: false) }
-        return Finding(matches: matches, unknown: codes.subtracting(matches.map(\.id)), original: original)
+    private static func find(_ scan: Inspection, in records: [Proof.Claim]) -> Finding {
+        var unknown = scan.codes.union(scan.evidence.tags)
+        var matches = [Match]()
+        for record in records {
+            let receipt = record.receipt
+            let idFound = scan.codes.contains(receipt.id)
+            let recovery = record.evidence?.compare(scan.evidence)
+            let recovered = recovery?.found == true
+            guard idFound || recovered else { continue }
+            unknown.remove(receipt.id)
+            if let tags = record.evidence?.tags { unknown.subtract(tags) }
+            matches.append(Match(receipt: receipt, exact: false, recovery: recovered ? recovery : nil,
+                                 codeMatched: recovered ? idFound : nil))
+        }
+        return Finding(matches: matches, unknown: unknown, original: nil)
     }
 }

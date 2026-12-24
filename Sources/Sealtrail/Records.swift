@@ -38,10 +38,11 @@ struct CopiesView: View {
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(receipt.id).font(.mono(11.5)).textSelection(.enabled)
-                                    Text(receipt.mark.options.style.title + "  ·  " +
+                                    Text(receipt.mark.options.caption + "  ·  " +
                                          receipt.issued.formatted(date: .abbreviated, time: .shortened))
                                         .font(.system(size: 12)).foregroundStyle(Color.muted)
-                                }.frame(width: 228, alignment: .leading)
+                                        .help(receipt.recovery?.description ?? receipt.mark.options.caption)
+                                }.frame(width: 240, alignment: .leading)
                                 if let saved = workspace.exports[receipt.id] {
                                     ShareLink(item: saved) {
                                         Label("Share", systemImage: "square.and.arrow.up")
@@ -98,9 +99,12 @@ struct TraceView: View {
             VStack(spacing: 15) {
                 DropPanel(tracing: true)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Or enter a trace code").font(.label(14))
+                    Button("Trace copied text", systemImage: "doc.on.clipboard") {
+                        workspace.traceCopiedText()
+                    }.buttonStyle(.small).help("Check the text on the clipboard once. Nothing is saved.")
+                    Text("Or enter a code or page seal").font(.label(14))
                     HStack(spacing: 8) {
-                        TextField("ST-…", text: $code)
+                        TextField("ST-… or SLV1-…", text: $code)
                             .font(.mono(12.5)).textFieldStyle(.plain).padding(9)
                             .background(Color.canvas, in: .rect(cornerRadius: 8))
                             .onSubmit { workspace.trace(code) }
@@ -113,13 +117,16 @@ struct TraceView: View {
             if let finding = workspace.finding {
                 ResultPane(finding: finding, filename: workspace.tracedName)
             } else {
-                VStack(alignment: .leading, spacing: 21) {
+                VStack(alignment: .leading, spacing: 14) {
                     Kicker("How to read a trace").foregroundStyle(Color.sea)
                     TraceLegend(symbol: "checkmark.seal", title: "Exact copy",
                         detail: "The file’s SHA-256 matches a signed record. Renaming a file won’t change this match.")
                     Divider()
                     TraceLegend(symbol: "text.viewfinder", title: "Trace code",
-                        detail: "The code matches an issued copy. A code can survive edits, but someone can also transplant it.")
+                        detail: "A code can survive edits or be copied into another file.")
+                    Divider()
+                    TraceLegend(symbol: "square.3.layers.3d", title: "Layered recovery",
+                        detail: "Look for a page seal, Office identifier or spacing pattern. For excerpts, copy several paragraphs with the original spaces.")
                     Divider()
                     TraceLegend(symbol: "person.2", title: "What the record proves",
                         detail: "A match identifies the assigned copy. Check other evidence before drawing conclusions about a leak.")
@@ -156,10 +163,13 @@ struct ResultPane: View {
             return "Conflicting marks. Review all records. No single recipient can be inferred."
         }
         if exact { return "The file matches the issued copy byte for byte. The record cannot establish who disclosed it." }
+        if finding.matches.first?.recovery != nil {
+            return "Recovery marks match this issued copy. Marks can be moved or mixed. Verify the source before drawing conclusions."
+        }
         if !finding.matches.isEmpty { return "Only the code matches. An edited or transplanted mark cannot establish who shared a file." }
         if !finding.unknown.isEmpty { return "No record in this vault matches the recovered code." }
         if finding.original != nil { return "This file matches a library original. No recipient was identified." }
-        return "No recoverable code or exact match. Try another page, the original file or a visible code."
+        return "No matching marks. Try a longer passage, another page or the original file."
     }
 
     var body: some View {
@@ -180,6 +190,13 @@ struct ResultPane: View {
                     Text(copy.document.name).font(.label(14)).textSelection(.enabled)
                     Text(copy.issued.formatted(date: .long, time: .shortened))
                         .font(.system(size: 13)).foregroundStyle(Color.muted)
+                    if let report = match.recovery {
+                        let detail = (match.codeMatched == true ? "Trace code · " : "") + report.description
+                        Label(detail, systemImage: "square.3.layers.3d")
+                            .font(.label(12)).lineSpacing(2).foregroundStyle(Color.sea)
+                            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.foam, in: .rect(cornerRadius: 9))
+                    }
                     CodeStrip(code: copy.id).frame(height: 27).foregroundStyle(Color.sea)
                     Text(copy.id).font(.mono(12)).textSelection(.enabled)
                     Label("Signed record verified", systemImage: "checkmark.shield")
@@ -215,7 +232,7 @@ struct KeysView: View {
                         detail: "Each trace uses a new ML-KEM-1024 encapsulation and 256 random bits from macOS. HKDF-SHA-256 produces a 96-bit public code. Regenerate it before exporting if needed.")
                     Divider()
                     TraceLegend(symbol: "signature", title: "Signed issuance records",
-                        detail: "ML-DSA-87 signs the recipient, file hashes, code and time in your local vault. Only the mark and any name you choose to print go on the copy.")
+                        detail: "ML-DSA-87 signs the recipient, file hashes, mark details and time in your vault. Copies contain the marks and any name you choose to print.")
                     Divider()
                     TraceLegend(symbol: "externaldrive.badge.checkmark", title: "Encrypted storage on this Mac",
                         detail: "SQLite stores originals, marked copies and records using AES-256-GCM. Back up this Mac and its login keychain. Device-bound keys and PIV keys require the original hardware.")

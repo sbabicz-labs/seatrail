@@ -11,12 +11,44 @@ extension Vault {
             The new field kit weighs 380 grams and packs down to 16 × 9 cm.
             In February we will pilot the new layout with three teams.
 
+            Each team will carry the kit along a different section of the northern trail.
+            Volunteers will record the weather and check the fasteners after every walk.
+            At the end of the week the team will review notes from the shelter and the shore.
+            The next design meeting will cover comfort and the storage space for field maps.
+
             Observations
             • The side pockets need a stronger lining.
             • The fasteners work well in cold weather.
             • Update the instructions before the next review.
+
+            Field inventory · order optional
+
+            - Pocket notebook
+            - Mechanical pencil
+            - Hand lens
+            - Measuring tape
+            - Waterproof map
+            - Sample jars
+            - Survey flags
+            - Spare gloves
+            - Reflective vest
+            - First aid kit
+            - Folding ruler
+            - Charging cable
+            - Spare batteries
+            - Small compass
+            - Weather meter
+            - Digital camera
+            - Waterproof labels
+            - Field guide
+            - Lens cloth
+            - Tripod
+            - Sample bags
+            - Hand counter
+            - Water bottle
+            - Headlamp
             """.utf8), as: .txt), name: "Pilot programme.txt")
-        _ = try issue(brief, to: "June Park", options: Options(named: true))
+        _ = try issue(brief, to: "June Park", options: Options(named: true, layered: true))
         _ = try issue(paper, to: "Robin Patel", options: Options(style: .hidden))
         _ = try issue(paper, to: "Maya Chen", options: Options(style: .qr))
     }

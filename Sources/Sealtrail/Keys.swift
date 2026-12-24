@@ -21,7 +21,7 @@ enum Protection: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-// Only the short public code travels with the document.
+// Only the copy marks and an optional visible name travel with the document.
 struct Stamp: Codable, Equatable {
     let salt: Data
     let capsule: Data
@@ -38,6 +38,7 @@ struct Proof: Codable {
     struct Claim: Codable {
         let receipt: Receipt
         let stamp: Stamp
+        var evidence: LayerEvidence?
     }
     let claim: Data
     let signature: Data
@@ -93,10 +94,14 @@ struct Identity: Codable {
         return Stamp(salt: salt, capsule: result.encapsulated, code: Stamp.code(secret: result.sharedSecret, salt: salt))
     }
 
-    func sign(_ receipt: Receipt, stamp: Stamp) throws -> Proof {
-        try validate(stamp)
+    func layers(for stamp: Stamp) throws -> LayerPlan {
+        try LayerPlan(secret: validate(stamp), salt: stamp.salt)
+    }
+
+    func sign(_ receipt: Receipt, stamp: Stamp, evidence: LayerEvidence? = nil) throws -> Proof {
+        _ = try validate(stamp)
         guard receipt.id == stamp.code else { throw Problem.vault }
-        let claim = try JSONEncoder().encode(Proof.Claim(receipt: receipt, stamp: stamp))
+        let claim = try JSONEncoder().encode(Proof.Claim(receipt: receipt, stamp: stamp, evidence: evidence))
         let signature: Data
         if mode == .enclave {
             let key = try SecureEnclave.MLDSA87.PrivateKey(dataRepresentation: signer)
@@ -109,16 +114,28 @@ struct Identity: Codable {
     }
 
     func verify(_ proof: Proof) throws -> Receipt {
+        try checkedClaim(proof).receipt
+    }
+
+    func checkedClaim(_ proof: Proof) throws -> Proof.Claim {
         guard try publicSigner.isValidSignature(proof.signature, for: proof.claim, context: Self.context) else {
             throw Problem.vault
         }
         let claim = try JSONDecoder().decode(Proof.Claim.self, from: proof.claim)
         guard claim.receipt.id == claim.stamp.code else { throw Problem.vault }
-        try validate(claim.stamp)
-        return claim.receipt
+        _ = try validate(claim.stamp)
+        if let evidence = claim.evidence {
+            guard evidence.valid, claim.receipt.mark.options.layered == true,
+                  (claim.receipt.mark.options.shuffleList == true) == !evidence.order.isEmpty,
+                  claim.receipt.recovery == evidence.compare(evidence), claim.receipt.recovery?.found == true
+            else { throw Problem.vault }
+        } else if claim.receipt.mark.options.layered == true || claim.receipt.mark.options.shuffleList == true || claim.receipt.recovery != nil {
+            throw Problem.vault
+        }
+        return claim
     }
 
-    private func validate(_ stamp: Stamp) throws {
+    private func validate(_ stamp: Stamp) throws -> SymmetricKey {
         let secret: SymmetricKey
         if mode == .enclave {
             let key = try SecureEnclave.MLKEM1024.PrivateKey(dataRepresentation: kem)
@@ -130,5 +147,6 @@ struct Identity: Codable {
         guard stamp.salt.count == 32, Stamp.code(secret: secret, salt: stamp.salt) == stamp.code else {
             throw Problem.vault
         }
+        return secret
     }
 }

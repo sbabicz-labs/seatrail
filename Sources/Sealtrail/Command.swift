@@ -6,6 +6,7 @@ enum Sealtrail {
     Sealtrail · recipient-specific document copies
 
       sealtrail                           Open the Mac app
+      sealtrail demo                      Trace a sample list in memory, no setup
       sealtrail init software|enclave     Create a local vault and post-quantum keys
       sealtrail tokens                    List compatible PIV key fingerprints
       sealtrail init piv FINGERPRINT      Require a provisioned PIV key at unlock
@@ -13,14 +14,18 @@ enum Sealtrail {
       sealtrail add FILE...               Import originals into the encrypted library
       sealtrail list                      List originals and their IDs
       sealtrail issue FILE_OR_ID --to NAME [--to NAME ...] --out DIRECTORY
-                      [--style hidden|footer|qr|tiled] [--named]
+                      [--style hidden|footer|qr|tiled] [--layered] [--shuffle-list] [--named]
       sealtrail copies                    List issued copies
       sealtrail export CODE --out DIRECTORY
       sealtrail trace FILE                Identify an issued copy or screenshot
-      sealtrail trace --code CODE         Look up a visible mark
+      sealtrail trace -                   Read a UTF-8 excerpt from standard input
+      sealtrail trace --code CODE         Look up a trace code or page seal
 
     The default is an anonymous footer. Use --named to print a recipient name.
-    QR and tiled marks require a PDF or image. Text files require a footer.
+    QR and tiled marks require a PDF or image. Hidden text requires --layered.
+    Layered recovery can change spacing or add faint page seals. Review before sharing.
+    With --layered, --shuffle-list varies the first eligible TXT or Markdown list.
+    Use only for 20–512 interchangeable bullet items whose order has no meaning.
     Images are delivered as PNG. Outputs are readable, not access-controlled.
     Results are JSON lines. Trace exits 2 when no issued copy matches.
     """
@@ -54,8 +59,9 @@ enum Sealtrail {
         print(String(decoding: bytes, as: UTF8.self))
     }
 
+    private static let usage = Problem("Invalid command. Run sealtrail --help for usage.")
+
     static func run(_ args: [String], location: URL) async throws -> Int32 {
-        let usage = Problem("Invalid command. Run sealtrail --help for usage.")
         guard let command = args.first else { throw usage }
         switch command {
         case "-h", "--help", "help":
@@ -68,6 +74,23 @@ enum Sealtrail {
                 .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             let bundle = app.pathExtension == "app" ? Bundle(url: app) : Bundle.main
             print(bundle?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development")
+            return 0
+        case "demo":
+            guard args.count == 1 else { throw usage }
+            let sample = try Vault(url: nil, create: .software)
+            try await sample.populateSample()
+            guard let doc = try await sample.library().documents.first(where: { $0.format == .txt }) else {
+                throw Problem.invalid
+            }
+            let receipt = try await sample.issue(doc, to: "Field group",
+                options: Options(style: .hidden, layered: true, shuffleList: true))
+            let copy = try await String(decoding: sample.issuedBytes(receipt), as: UTF8.self)
+            let lines = copy.split(separator: "\n").filter { $0.hasPrefix("- ") }
+            let plain = lines.map { $0.dropFirst(2).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            let result = try await sample.trace(excerpt: Data(plain.joined(separator: "\n").utf8))
+            guard result.matches.map(\.receipt) == [receipt],
+                  result.matches.first?.recovery?.listItems == lines.count else { throw Problem.invalid }
+            try emit(result)
             return 0
         case "tokens":
             for token in try TokenKey.available() { try emit(["fingerprint": token.id]) }
@@ -85,6 +108,11 @@ enum Sealtrail {
             }
             vault = try Vault(url: location)
         }
+        return try await execute(args, in: vault)
+    }
+
+    static func execute(_ args: [String], in vault: Vault) async throws -> Int32 {
+        guard let command = args.first else { throw usage }
         switch command {
         case "init",
              "keys" where args.count == 1:
@@ -120,6 +148,13 @@ enum Sealtrail {
             let result: Finding
             if args.count == 3 && args[1] == "--code" {
                 result = try await vault.trace(code: args[2])
+            } else if args == ["trace", "-"] {
+                var data = Data()
+                while let chunk = try FileHandle.standardInput.read(upToCount: 65_536), !chunk.isEmpty {
+                    data.append(chunk)
+                    guard data.count <= Codec.textLimit else { throw Problem.tooLarge }
+                }
+                result = try await vault.trace(excerpt: data)
             } else if args.count == 2 {
                 result = try await vault.trace(url: URL(fileURLWithPath: args[1]))
             } else { throw usage }
@@ -141,10 +176,14 @@ struct IssueRequest {
         var style: Style?
         var folder: URL?
         var named = false
+        var layered: Bool?
+        var shuffleList: Bool?
         var iterator = args.makeIterator()
-        let usage = Problem("Use --to NAME, --out DIRECTORY and an optional --style hidden|footer|qr|tiled or --named.")
+        let usage = Problem("Use --to NAME, --out DIRECTORY and optional --style hidden|footer|qr|tiled, --layered, --shuffle-list or --named.")
         while let flag = iterator.next() {
             if flag == "--named" && !named { named = true; continue }
+            if flag == "--layered" && layered == nil { layered = true; continue }
+            if flag == "--shuffle-list" && shuffleList == nil { shuffleList = true; continue }
             guard let value = iterator.next(), !value.hasPrefix("--") else { throw usage }
             switch flag {
             case "--to": names.append(try checkedName(value))
@@ -156,11 +195,12 @@ struct IssueRequest {
             }
         }
         guard let folder, !names.isEmpty, Set(names).count == names.count else { throw usage }
+        if shuffleList == true && layered != true { throw Problem("List shuffling requires --layered.") }
         guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
             throw Problem("Choose an existing output folder.")
         }
         self.folder = folder
-        self.options = Options(style: style ?? .footer, named: named)
+        self.options = Options(style: style ?? .footer, named: named, layered: layered, shuffleList: shuffleList)
         self.names = names
     }
 }

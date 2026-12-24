@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Sealtrail
 
-private func fixture(_ format: Format) throws -> OfficeArchive {
+func officeFixture(_ format: Format, text: String = "Test") throws -> OfficeArchive {
     let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     let p = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -14,7 +14,7 @@ private func fixture(_ format: Format) throws -> OfficeArchive {
     case .docx:
         main = "word/document.xml"
         parts[main] = """
-            <w:document xmlns:w="\(w)" xmlns:r="\(rel)"><w:body><w:p><w:r><w:t>Test</w:t></w:r></w:p>
+            <w:document xmlns:w="\(w)" xmlns:r="\(rel)"><w:body><w:p><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>\(text)</w:t></w:r></w:p>
             <w:sectPr><w:footerReference r:id="f1" w:type="default"/></w:sectPr></w:body></w:document>
             """
         parts["word/footer1.xml"] = #"<w:ftr xmlns:w="\#(w)"><w:p><w:r><w:t>Existing</w:t></w:r></w:p></w:ftr>"#
@@ -34,8 +34,11 @@ private func fixture(_ format: Format) throws -> OfficeArchive {
         parts[main] = #"<p:presentation xmlns:p="\#(p)"><p:sldSz cx="9144000" cy="6858000"/></p:presentation>"#
         for i in 1...2 {
             parts["ppt/slides/slide\(i).xml"] = """
-                <p:sld xmlns:p="\(p)"><p:cSld><p:spTree><p:nvGrpSpPr>
-                <p:cNvPr id="6" name="Existing"/></p:nvGrpSpPr></p:spTree></p:cSld></p:sld>
+                <p:sld xmlns:p="\(p)" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                <p:cSld><p:spTree><p:nvGrpSpPr>
+                <p:cNvPr id="6" name="Existing"/></p:nvGrpSpPr>
+                <p:sp><p:txBody><a:p><a:r><a:rPr b="1"/><a:t>\(text)</a:t></a:r></a:p></p:txBody></p:sp>
+                </p:spTree></p:cSld></p:sld>
                 """
         }
     default: throw Problem.invalid
@@ -50,7 +53,7 @@ private func fixture(_ format: Format) throws -> OfficeArchive {
 
 @Test func officeRoundTrip() throws {
     for format in [Format.docx, .xlsx, .pptx] {
-        let source = try fixture(format).encoded()
+        let source = try officeFixture(format).encoded()
         for style in [Style.hidden, .footer] {
             let mark = testMark(style, named: style == .footer)
             let output = try Codec(source, as: format).marked(mark)
@@ -79,15 +82,64 @@ private func fixture(_ format: Format) throws -> OfficeArchive {
 
 @Test func officeRejectsUnsafeArchives() throws {
     for path in ["../bad", "/tmp/absolute", "C:\\tracking", "word/vbaProject.bin", "_xmlsignatures/sig1.xml"] {
-        var zip = try fixture(.docx)
+        var zip = try officeFixture(.docx)
         zip.parts[path] = Data([1, 2])
         let data = try zip.encoded()
         #expect(throws: (any Error).self) { try Office(data, format: .docx) }
     }
-    var zip = try fixture(.docx)
+    var zip = try officeFixture(.docx)
     zip.parts["word/document.xml"] = Data("<!DOCTYPE document><document/>".utf8)
     let dtd = try zip.encoded()
     #expect(throws: (any Error).self) { try Office(dtd, format: .docx) }
     let truncated = Data(dtd.prefix(120))
     #expect(throws: (any Error).self) { try OfficeArchive(truncated) }
+}
+
+@Test func layeredOffice() throws {
+    let mark = Mark(code: testCode, recipient: "Studio", options: Options(style: .hidden, layered: true))
+    for format in [Format.docx, .pptx, .xlsx] {
+        let source = try officeFixture(format, text: passage).encoded()
+        let plan = newPlan()
+        let output = try Codec(source, as: format).marked(mark, plan: plan)
+        let inspect = try Codec(output, as: format).inspect(layered: true)
+        let signed = try plan.checked(inspect.evidence)
+        let report = signed.compare(inspect.evidence)
+        #expect(report.structure)
+        var archive = try OfficeArchive(output)
+        archive.parts.removeValue(forKey: "docProps/core.xml")
+        archive.parts.removeValue(forKey: "docProps/custom.xml")
+        let surviving = try Codec(archive.encoded(), as: format).inspect(layered: true)
+        #expect(signed.compare(surviving.evidence).structure)
+        if format == .xlsx {
+            let part = try #require(archive.parts["xl/worksheets/sheet1.xml"])
+            #expect(String(decoding: part, as: UTF8.self).contains("SUM(B1:B2)"))
+            #expect(report.compared == 0)
+            continue
+        }
+        #expect(report.spaces >= 48 && report.tracking >= 48)
+        let path = format == .docx ? "word/document.xml" : "ppt/slides/slide1.xml"
+        let bytes = try #require(archive.parts[path])
+        let root = try #require(XMLDocument(data: bytes, options: .nodeLoadExternalEntitiesNever).rootElement())
+        let paragraph = try #require(root.elements("p").first)
+        let runs = (paragraph.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.localName == "r" }
+        let body = runs.compactMap { $0.child("t")?.stringValue }.joined()
+        #expect(wordsOnly(body) == wordsOnly(passage))
+        #expect(signed.compare(scan(body)).sufficient)
+        for run in runs {
+            let props = try #require(run.child("rPr"))
+            if format == .docx {
+                #expect(props.child("b") != nil && props.child("sz") != nil)
+            } else {
+                #expect(props.attribute(forName: "b")?.stringValue == "1")
+            }
+        }
+        // Replace all special spaces and discard metadata and the second slide.
+        let plain = String(decoding: bytes, as: UTF8.self).precomposedStringWithCompatibilityMapping
+        archive.parts.removeValue(forKey: "ppt/slides/slide2.xml")
+        archive.parts[path] = Data(plain.replacingOccurrences(of: #"<!--SLX1-.*?-->"#, with: "",
+                                                              options: .regularExpression).utf8)
+        let stripped = try Codec(archive.encoded(), as: format).inspect(layered: true)
+        let native = signed.compare(stripped.evidence)
+        #expect(!native.structure && native.spaces == 0 && native.tracking >= 48 && native.sufficient)
+    }
 }

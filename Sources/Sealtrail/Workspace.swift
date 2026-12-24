@@ -70,6 +70,20 @@ extension Workspace {
         perform("Verifying trace") { self.finding = try await vault.trace(code: text) }
     }
 
+    func traceCopiedText() {
+        guard let vault else { return }
+        finding = nil
+        tracedName = "Copied text"
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            failure = "Copy a passage of text, then try again."
+            return
+        }
+        perform("Checking the excerpt") {
+            guard text.utf8.count <= Codec.textLimit else { throw Problem.tooLarge }
+            self.finding = try await vault.trace(excerpt: Data(text.utf8))
+        }
+    }
+
     func chooseFolder() -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false

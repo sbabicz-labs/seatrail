@@ -11,15 +11,18 @@ struct Paper {
         document = pdf
     }
 
-    func codes(thorough: Bool) throws -> Set<String> {
+    func codes(thorough: Bool, layered: Bool = false, readRows: (String) -> Void = { _ in }) throws -> Set<String> {
         let keywords = document.documentAttributes?[PDFDocumentAttribute.keywordsAttribute]
         var result = Mark.codes(in: (keywords as? [String])?.joined(separator: " ") ?? keywords as? String ?? "")
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index) else { throw Problem.invalid }
-            result.formUnion(Mark.codes(in: page.string ?? ""))
-            if thorough && page.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false && index < 5 {
+            let text = page.string ?? ""
+            result.formUnion(Mark.codes(in: text))
+            let ocr = thorough && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if index < (thorough ? 5 : 1) && (layered || ocr) {
                 let thumb = try raster(index: index, longest: 1800)
-                result.formUnion(Picture.visibleCodes(thumb))
+                if thorough && layered && !ocr && text.utf16.count <= 65_536 { readRows(text) }
+                result.formUnion(Picture.visibleCodes(thumb, text: ocr, layered: layered, readRows: readRows))
             }
             if result.count > 64 { break }
         }
@@ -60,7 +63,8 @@ struct Paper {
         return image
     }
 
-    func marked(_ mark: Mark) throws -> Data {
+    func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
+        let seal = try plan.map(PageSeal.init)
         let output = NSMutableData()
         let info = [kCGPDFContextKeywords: mark.code, kCGPDFContextCreator: "Sealtrail"]
         guard let consumer = CGDataConsumer(data: output),
@@ -77,12 +81,80 @@ struct Paper {
                 let box = Data(bytes: &paper, count: MemoryLayout<CGRect>.size)
                 ctx.beginPDFPage([kCGPDFContextMediaBox: box] as CFDictionary)
                 defer { ctx.endPDFPage() }
-                draw(ref, in: ctx, box: CGRect(origin: CGPoint(x: 0, y: band), size: size))
+                let body = CGRect(origin: CGPoint(x: 0, y: band), size: size)
+                draw(ref, in: ctx, box: body)
                 try Imprint.draw(mark, in: ctx, size: paper.size, band: band)
+                try seal?.draw(in: ctx, box: body, pdf: true, background: raster(index: index, longest: 384))
             }
             if output.length > Data.fileLimit { throw Problem.tooLarge }
         }
         ctx.closePDF()
         return output as Data
+    }
+}
+
+extension Paper {
+    // PDFKit often reports one ordinary space for several different typeset gaps.
+    func readText(into evidence: inout LayerEvidence) {
+        for index in 0..<min(5, document.pageCount) {
+            guard let page = document.page(at: index), (1...65_536).contains(page.numberOfCharacters),
+                  let text = page.string, text.utf16.count == page.numberOfCharacters else { continue }
+            guard let rich = page.attributedString, rich.length == page.numberOfCharacters,
+                  rich.string == text else { continue }
+            let source = text as NSString
+            var cursor = 0, skipped = 0
+            var widths = [NSFont: [CGFloat]]()
+            evidence.measured = true
+            WordSpacing.read(text, into: &evidence, measure: { offset in
+                // Line separators inserted in the extracted string may have no corresponding glyph.
+                while cursor < offset {
+                    let c = source.character(at: cursor)
+                    if c == 10 || c == 13 { skipped += 1 }
+                    cursor += 1
+                }
+                let position = offset - skipped
+                guard position > 0 else { return [] }
+                var box = page.characterBounds(at: position)
+                // A ligature can consume two or three letters in a single glyph.
+                if box.height != 0 {
+                    for shift in 1...min(2, position) {
+                        let candidate = page.characterBounds(at: position - shift)
+                        if candidate.height == 0 && candidate.width > 0 {
+                            box = candidate
+                            skipped += shift
+                            break
+                        }
+                    }
+                }
+                guard box.width.isFinite, box.width > 0, box.height == 0,
+                      let font = rich.attribute(.font, at: offset - 1, effectiveRange: nil) as? NSFont,
+                      font.pointSize > 0, font.pointSize.isFinite,
+                      font == rich.attribute(.font, at: offset + 1, effectiveRange: nil) as? NSFont,
+                      let width = Self.gapWidth(box.width, at: offset, in: source, font: font)
+                else { return [] }
+                if widths[font] == nil {
+                    guard widths.count < 64 else { return [] }
+                    widths[font] = WordSpacing.gaps.map { gap in
+                        let value = NSAttributedString(string: gap, attributes: [.font: font])
+                        let line = CTLineCreateWithAttributedString(value)
+                        return CTLineGetTypographicBounds(line, nil, nil, nil) / font.pointSize
+                    }
+                }
+                let residual = (widths[font] ?? []).map { abs($0 - width) }
+                guard let best = residual.min(), best <= 0.055 else { return [] }
+                return residual.indices.filter { residual[$0] <= best + 0.025 }
+            })
+        }
+    }
+
+    // Remove the side bearings of the two adjoining glyphs, then express the gap in em units.
+    private static func gapWidth(_ width: CGFloat, at offset: Int, in text: NSString, font: NSFont) -> CGFloat? {
+        var letters = [text.character(at: offset - 1), text.character(at: offset + 1)]
+        var glyphs = [CGGlyph](repeating: 0, count: 2)
+        guard CTFontGetGlyphsForCharacters(font, &letters, &glyphs, 2) else { return nil }
+        var bounds = [CGRect](repeating: .zero, count: 2)
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &glyphs, &bounds, 2)
+        let advance = CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, nil, 1)
+        return (width - (advance - bounds[0].maxX) - bounds[1].minX) / font.pointSize
     }
 }

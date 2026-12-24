@@ -7,6 +7,7 @@ struct Composer: View {
     @State private var recipients = ""
     @State private var options = Options()
     @State private var stamp: Stamp?
+    @State private var verified: Mark?
     @State private var processing = false
     @State private var errorMessage: String?
     @State private var progress = ""
@@ -16,12 +17,64 @@ struct Composer: View {
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
     private var previewMark: Mark? {
-        stamp.map { Mark(code: $0.code, recipient: names.first ?? "Recipient", options: options) }
+        stamp.map { Mark(code: $0.code, recipient: options.named ? (names.first ?? "Recipient") : "", options: options) }
+    }
+
+    private var layerHint: String {
+        switch document.format {
+        case .txt, .md: "Varies the width and number of spaces in prose. This can change wrapping and exact searches."
+        case .rtf: "Varies spaces and character spacing in prose. Check line breaks and exact searches before sharing."
+        case .docx, .pptx: "Adds a file identifier and varies spacing in simple prose. Review text layout before sharing."
+        case .xlsx: "Adds an identifier to workbook properties and each worksheet. Cell values and formulas stay intact."
+        default: "Repeats faint QR seals across the content for cropped copies and screenshots. The seals may be visible."
+        }
+    }
+
+    private var layerSwitch: some View {
+        let enabled = options.layered == true
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(get: { enabled }, set: {
+                options.layered = $0 ? true : nil
+                if !$0 { options.shuffleList = nil }
+            })) {
+                Label("Layered recovery", systemImage: "square.3.layers.3d")
+                    .font(.label(14)).foregroundStyle(enabled ? Color.sea : Color.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if document.format.text && options.style == .hidden {
+                    Text("Required for No label").font(.system(size: 11)).foregroundStyle(Color.muted)
+                }
+            }
+            .toggleStyle(.switch).controlSize(.small)
+            .disabled(document.format.text && options.style == .hidden)
+            .accessibilityHint(layerHint)
+            Text(layerHint).font(.system(size: 12)).lineSpacing(2).foregroundStyle(Color.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if enabled && (document.format == .txt || document.format == .md) {
+                Divider()
+                Toggle("Shuffle the first eligible list", isOn: Binding(
+                    get: { options.shuffleList == true }, set: { options.shuffleList = $0 ? true : nil }
+                )).toggleStyle(.checkbox).font(.label(12.5))
+                Text("Only for 20–512 bullet items whose order has no meaning.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(enabled ? Color.foam : Color.paper, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(enabled ? Color.sea.opacity(0.25) : Color.hairline))
     }
 
     private var note: String {
         switch options.style {
         case .hidden:
+            if options.shuffleList == true {
+                return "No footer. The list order can still identify a copy if the spacing changes. Review the new order before sharing."
+            }
+            if document.format.text {
+                return "No footer. Layered recovery needs enough varied prose. Collapsing spaces can remove the mark."
+            }
+            if options.layered == true {
+                return "No name or footer. The extra recovery marks can change the appearance of your copy."
+            }
             if document.format.image {
                 return "A metadata tag plus subtle pixel changes on larger images. Resizing or heavy compression can remove them."
             }
@@ -31,7 +84,7 @@ struct Composer: View {
             case .xlsx: return "Adds a print footer to each worksheet. It appears in page layout and on paper."
             case .docx: return "Adds a small line to the footer. Check pagination and existing footers before sending."
             case .pptx: return "Adds small text along the bottom of each slide. Check for overlap before sending."
-            case .txt, .md, .rtf: return "Adds a final line of text. Removing it removes the trace code."
+            case .txt, .md, .rtf: return "Adds a final line with the trace code. Layered recovery can also identify an excerpt."
             default: return "Adds a compact code below the content. Type it into Trace a copy if a scan misses it."
             }
         case .qr: return "Adds a scannable footer for printouts and screenshots. The QR contains only the trace code."
@@ -50,11 +103,12 @@ struct Composer: View {
             Divider()
             HStack(alignment: .top, spacing: 25) {
                 VStack(alignment: .leading, spacing: 12) {
-                    PreviewPane(document: document, mark: previewMark)
+                    PreviewPane(document: document, mark: previewMark, stamp: stamp) { verified = $0 }
                     Text(document.name).font(.label(14)).lineLimit(1).truncationMode(.middle)
                     Text(document.format.output.rawValue.uppercased() + "  ·  " +
                         (names.count > 1 ? "Preview for the first recipient" : "Readable in standard apps"))
                         .font(.system(size: 12)).foregroundStyle(Color.muted)
+                    layerSwitch
                 }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 15) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -81,11 +135,15 @@ struct Composer: View {
                                 let active = options.style == style
                                 Button {
                                     options.style = style
-                                    if style == .hidden { options.named = false }
+                                    if style == .hidden {
+                                        options.named = false
+                                        if document.format.text { options.layered = true }
+                                    }
                                 } label: {
                                     VStack(spacing: 7) {
                                         Image(systemName: style.symbol).font(.system(size: 17))
-                                        Text(style.title).font(.label(12))
+                                        Text(style == .hidden && (document.format.text || options.layered == true)
+                                             ? "No label" : style.title).font(.label(12))
                                     }
                                     .foregroundStyle(active ? Color.sea : .muted)
                                     .frame(maxWidth: .infinity, minHeight: 63)
@@ -129,7 +187,8 @@ struct Composer: View {
                 Spacer()
                 Button(names.count > 1 ? "Export \(names.count) copies…" : "Export copy…",
                        systemImage: "square.and.arrow.down") { export() }
-                    .buttonStyle(.action).disabled(processing || names.isEmpty || stamp == nil)
+                    .buttonStyle(.action).disabled(processing || names.isEmpty || stamp == nil ||
+                        (options.layered == true && verified != previewMark))
             }.padding(.horizontal, 26).frame(height: 76)
         }
         .frame(width: 915, height: 660)
@@ -138,7 +197,7 @@ struct Composer: View {
         .task {
             if workspace.demo && recipients.isEmpty && document.name == "Northline · Field report.pdf" {
                 recipients = "Harbor East\nHarbor West"
-                options = Options(style: .tiled, named: true)
+                options = Options(style: .tiled, named: true, layered: true)
             }
             typing = true
             await generate()

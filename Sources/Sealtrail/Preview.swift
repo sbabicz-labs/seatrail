@@ -1,25 +1,42 @@
 import SwiftUI
 
 extension Vault {
-    func preview(_ document: Document, mark: Mark?) throws -> CGImage? {
-        let source = try original(document)
-        guard document.format == .pdf || document.format.image else { return nil }
-        let bytes = try mark.map { try source.marked($0) } ?? source.data
-        return try document.format == .pdf ? Paper(bytes).raster(longest: 1250) : Picture(bytes).image
+    func preview(_ document: Document, mark: Mark?, stamp: Stamp?) throws -> (CGImage?, String?, RecoveryReport?) {
+        let source: Codec
+        var report: RecoveryReport?
+        var order = [Data]()
+        if let mark, let stamp {
+            let (copy, _, evidence) = try render(document, mark: mark, stamp: stamp)
+            source = copy
+            report = evidence.map { $0.compare($0) }
+            order = evidence?.order ?? []
+        } else {
+            source = try original(document)
+        }
+        var image: CGImage?
+        if source.format == .pdf { image = try Paper(source.data).raster(longest: 1250) }
+        else if source.format.image { image = try Picture(source.data).image }
+        return (image, try source.excerpt(order: order), report)
     }
 }
 
 struct PreviewPane: View {
     let document: Document
     var mark: Mark?
+    var stamp: Stamp?
+    var onVerified: ((Mark) -> Void)?
     @Environment(Workspace.self) private var workspace
     @State private var image: CGImage?
+    @State private var excerpt: String?
+    @State private var report: RecoveryReport?
     @State private var failure: String?
     @State private var zoomed = false
     @State private var pending = false
 
     private var visual: Bool { document.format.image || document.format == .pdf }
     private var title: String {
+        if mark?.options.shuffleList == true { return "Shuffled list" }
+        if document.format.text { return mark == nil ? "Text excerpt" : "Copy excerpt" }
         if !visual { return mark == nil ? document.format.rawValue.uppercased() : "Mark preview" }
         return mark == nil ? "Original" : "Copy preview"
     }
@@ -34,13 +51,22 @@ struct PreviewPane: View {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()
                     .shadow(color: .black.opacity(0.19), radius: 8, y: 4).padding(27)
                     .accessibilityLabel(document.name)
+            } else if let excerpt {
+                ScrollView {
+                    Text(verbatim: excerpt).font(.system(size: 14, design: .serif)).lineSpacing(4)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .id(mark?.code).scrollBounceBehavior(.basedOnSize)
+                .padding(.horizontal, 20).padding(.top, 38).padding(.bottom, report == nil ? 14 : 56)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color.paper, in: .rect(cornerRadius: 6)).padding(11)
             } else if !visual {
                 VStack(spacing: 14) {
                     FileGlyph(format: document.format).scaleEffect(1.45).padding(13)
                     Text(document.name).font(.label(14)).lineLimit(2).multilineTextAlignment(.center)
                     if let mark {
                         if mark.options.style == .hidden {
-                            Label("No visible text added", systemImage: "eye.slash").font(.label(12))
+                            Label("No recipient label", systemImage: "eye.slash").font(.label(12))
                         } else {
                             Text(mark.label).font(.mono(11)).lineLimit(3).multilineTextAlignment(.center)
                                 .foregroundStyle(Color.ink).padding(10).panel(8)
@@ -55,6 +81,16 @@ struct PreviewPane: View {
             Text(title).font(.label(11)).foregroundStyle(Color.ink).padding(.horizontal, 9).padding(.vertical, 5)
                 .background(Color.paper.opacity(0.96), in: .capsule).padding(10)
         }
+        .overlay(alignment: .bottomLeading) {
+            if let report, !pending, failure == nil {
+                Label(report.description, systemImage: "checkmark.circle.fill")
+                    .font(.label(11)).foregroundStyle(Color.sea).lineLimit(2)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color.paper.opacity(0.96), in: .rect(cornerRadius: 10))
+                    .padding(10).padding(.trailing, 35)
+                    .help("Read back from this preview. Each recipient gets a different mark.")
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if image != nil {
                 Button("Enlarge", systemImage: "arrow.up.left.and.arrow.down.right") { zoomed = true }
@@ -64,14 +100,21 @@ struct PreviewPane: View {
             }
         }
         .task(id: mark) {
-            guard visual, let vault = workspace.vault else { return }
+            guard let vault = workspace.vault else { return }
+            guard visual || document.format.text || mark?.options.layered == true else {
+                pending = false
+                failure = nil
+                report = nil
+                return
+            }
             pending = true
             failure = nil
             do {
                 if mark != nil { try await Task.sleep(for: .milliseconds(170)) }
-                let preview = try await vault.preview(document, mark: mark)
+                let preview = try await vault.preview(document, mark: mark, stamp: stamp)
                 try Task.checkCancellation()
-                image = preview
+                (image, excerpt, report) = preview
+                if let mark, report != nil { onVerified?(mark) }
             } catch is CancellationError { return }
             catch { if !Task.isCancelled { failure = error.localizedDescription; image = nil } }
             pending = false
