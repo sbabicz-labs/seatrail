@@ -116,7 +116,7 @@ struct PrintMargin {
         let cells = CGFloat(symbol.width + 6)
         if pdf { return min(82, max(52, min(size.width, size.height) * 0.135)) }
         let scale = (min(size.width, size.height) * 0.135 / cells).rounded()
-        return cells * min(12, max(3, scale))
+        return cells * min(12, max(4, scale))
     }
 
     func draw(in ctx: CGContext, strip: CGRect) throws {

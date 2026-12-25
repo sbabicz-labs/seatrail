@@ -215,7 +215,14 @@ final class LayerPlan {
             throw Problem("The list order couldn’t be verified. Check for repeated items or turn off list shuffling.")
         }
         guard sample.tags == intended.tags else {
-            throw Problem("The extra seal couldn’t be read back. Try a larger page or turn off layered recovery.")
+            let missing = intended.tags.subtracting(sample.tags)
+            if missing.contains(where: { $0.hasPrefix("SLP1-") }) {
+                throw Problem("The print margin couldn’t be read back. Try a larger page or turn off the print option.")
+            }
+            if missing.contains(where: { $0.hasPrefix("SLV1-") }) {
+                throw Problem("The faint page seal couldn’t be read back. Try a larger page or turn off layered recovery.")
+            }
+            throw Problem("The recovered identifiers differ from the expected marks. Check the original.")
         }
         let report = record.compare(record)
         if options.printPDF == true && !report.sufficient {

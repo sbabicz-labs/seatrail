@@ -1,4 +1,5 @@
 import CoreText
+import CryptoKit
 import Foundation
 import ImageIO
 import PDFKit
@@ -289,6 +290,26 @@ func samplePDF() throws -> Data {
         let mixed = try await vault.trace(code: code.lowercased())
         #expect(mixed.matches.map(\.receipt) == [a])
         #expect(a.id != b.id)
+    }
+}
+
+@Test func smallPrintJPEG() throws {
+    let original = try Picture(imageFile(sampleImage()))
+    // This fixture lost its three-pixel modules after JPEG resizing.
+    let plan = LayerPlan(secret: SymmetricKey(data: Data("synthetic local check 5".utf8).digest),
+                         salt: Data(repeating: 19, count: 32))
+    let mark = Mark(code: testCode, recipient: "Field group",
+                    options: Options(style: .hidden, layered: true, printMargin: true))
+    let copy = try Picture(original.marked(mark, plan: plan))
+    let expected = try #require(plan.intended.tags.first { $0.hasPrefix("SLP1-") })
+    for width in [285, 365] {
+        let height = Int((Double(copy.image.height * width) / Double(copy.image.width)).rounded())
+        let ctx = try Picture.canvas(width, height)
+        ctx.interpolationQuality = .high
+        ctx.draw(copy.image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let jpeg = try Picture(imageFile(#require(ctx.makeImage()), jpeg: true))
+        let found = Picture.visibleCodes(jpeg.image, text: false, layered: true)
+        #expect(found.contains(expected) && found.isSubset(of: plan.intended.tags))
     }
 }
 

@@ -100,7 +100,7 @@ The Office identifier (`SLX1-…`) is recorded in a [custom file property](https
 
 For PDFs and images, the page identifier (`SLV1-…`) goes into up to five [QR symbols with level Q error correction](https://www.qrcode.com/en/about/error_correction.html). A small grayscale rendition helps the writer choose relatively uniform regions near the center and corners. Complementary tints allow a second [Vision](https://developer.apple.com/documentation/vision/vndetectbarcodesrequest) pass to suppress neutral ink when direct QR recognition fails. The footer QR carries the main trace code independently. The existing [image pixel mark](design.md#surviving-a-change-of-medium) is separate.
 
-With `--print-margin`, a separate identifier (`SLP1-…`) appears twice as a high-contrast [Aztec symbol](https://developer.apple.com/documentation/coreimage/ciazteccodegenerator) using [Core Image](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html) correction level 33. A white strip widens the page on the right. PDF strip width is 13.5% of the shorter side, limited to 52–82 points. Images use whole pixels per module. The reader accepts the [Aztec symbology](https://developer.apple.com/documentation/vision/vnbarcodesymbology/aztec) and checks the identifier against the local records. Keeping even one end of the strip may help. The symbol travels with the copy and can be transplanted.
+With `--print-margin`, a separate identifier (`SLP1-…`) appears twice as a high-contrast [Aztec symbol](https://developer.apple.com/documentation/coreimage/ciazteccodegenerator) using [Core Image](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html) correction level 33. A white strip widens the page on the right. PDF strip width is 13.5% of the shorter side, limited to 52–82 points. Images use 4–12 pixels per module. On small images or when only one mark is detected, the reader can retry the right corners for a missing margin or rescale the page for a missing faint seal. The reader accepts the [Aztec symbology](https://developer.apple.com/documentation/vision/vnbarcodesymbology/aztec) and checks the identifier against the local records. Keeping even one end of the strip may help. The symbol travels with the copy and can be transplanted.
 
 The shorter edge must be at least 160 PDF points or 384 image pixels. Page seals are attempted on every page. Issuance checks optical recovery on the first page of an imported PDF and across the pages of a newly typeset memo. Tracing checks at most the first five pages visually and for estimated typography, alongside the ordinary text-code search. Extract another page if needed. Extremely busy art can make readback fail. In that case, use a different style or disable layers.
 
@@ -138,17 +138,19 @@ The following trials used fresh synthetic assignments on Apple silicon. The firs
 | Black and white at 150 dpi, threshold 168/255 | 24/24 | 0/24 |
 | One 195 × 195 pixel corner, thresholded, JPEG quality 0.8 | 24/24 | 0/24 |
 | Removed the strip, JPEG quality 0.84 | 0/24 | 24/24 |
-| Perspective distortion, dimmed, 1,300 pixels, blur radius 1.2, JPEG quality 0.78 | 24/24 | 17/24 |
+| Perspective distortion, dimmed, 1,300 pixels, blur radius 1.2, JPEG quality 0.78 | 24/24 | 15/24 |
 | Same perspective and dimming, 700 pixels, blur radius 2.1, JPEG quality 0.6 | 0/24 | 0/24 |
 
-In the second set, 12 two-page print PDFs used the 72 synthetic route sentences in [WordingTests.swift](../Tests/SealtrailTests/WordingTests.swift) and the approved pair `route | path`. The writer recovered 124 glyph positions in each of those assignments. For OCR, we rasterized at 1,754 pixels high, removed the right strip, converted to black and white at 168/255 and saved JPEGs at quality 0.8. We joined both pages and collapsed whitespace before tracing the extracted text. The same vault also held a separately issued DOCX of that passage.
+A separate test used 240 copies of the 768 × 512 pixel image in [MediaTests.swift](../Tests/SealtrailTests/MediaTests.swift). We added both marks, resized the entire result with high-quality interpolation and saved JPEGs at quality 0.82. At 365 pixels wide, the print margin survived in 240/240 copies and the faint seal in 233/240. At 285 pixels wide, the print margin survived in 240/240 and the faint seal in 0/240.
+
+Two independent OCR trials each used 12 two-page print PDFs made from the 72 synthetic route sentences in [WordingTests.swift](../Tests/SealtrailTests/WordingTests.swift) and the approved pair `route | path`. The writer recovered 123–124 glyph positions per assignment. For OCR, we rasterized at 1,754 pixels high, removed the right strip, converted to black and white at 168/255 and saved JPEGs at quality 0.8. We joined both pages and collapsed whitespace before tracing the extracted text. Each trial’s vault also held a separately issued DOCX of that passage.
 
 | Text source | Correct assignment alone | Matching contexts |
 | --- | ---: | ---: |
-| Poppler `pdftotext -layout` on the PDFs | 12/12 | 72 |
-| Apple Vision on the JPEGs | 12/12 | 62–68 |
-| Tesseract 5.5.2, English, page segmentation mode 6 on the JPEGs | 12/12 | 69–72 |
-| macOS `textutil` DOCX to plain text | 1/1 | 72 |
+| Poppler `pdftotext -layout` on the PDFs | 24/24 | 72 |
+| Apple Vision on the JPEGs | 24/24 | 61–72 |
+| Tesseract 5.5.2, English, page segmentation mode 6 on the JPEGs | 24/24 | 66–72 |
+| macOS `textutil` DOCX to plain text | 2/2 | 72 |
 
 The unmodified passage, a version with every instance replaced, and both versions concatenated returned no matches. The [image-only PDF test](../Tests/SealtrailTests/MediaTests.swift) also exercises the built-in trace directly after removing the strip, searchable text and faint seals. The [Word test](../Tests/SealtrailTests/OfficeTests.swift) retains only glyph widths, then checks that uniform formatting cannot identify a copy. These small samples share a template. They give no field error rate.
 

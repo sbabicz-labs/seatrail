@@ -153,9 +153,36 @@ struct Picture {
                 found.formUnion(Mark.codes(in: value))
             }
         }
-        scan(image)
-        if layered, !found.contains(where: { $0.hasPrefix("SLV1-") }), let contrast = chroma(image) { scan(contrast) }
-        if text && !found.contains(where: { $0.hasPrefix("ST-") }) {
+        func has(_ prefix: String) -> Bool { found.contains { $0.hasPrefix(prefix) } }
+        func read(_ input: CGImage) {
+            scan(input)
+            if layered, !has("SLV1-"), let tint = chroma(input) { scan(tint) }
+        }
+        read(image)
+        if layered {
+            let w = image.width, h = image.height
+            let short = min(w, h), long = max(w, h)
+            // A strip can be easier to read without competing page symbols.
+            if !has("SLP1-") && (short < 384 || has("SLV1-")) {
+                let side = min(short, max(64, short / 2))
+                for y in [0, h - side] where !has("SLP1-") {
+                    if let corner = image.cropping(to: CGRect(x: w - side, y: y, width: side, height: side)) {
+                        scan(corner)
+                    }
+                }
+            }
+            // Give a tiny seal more samples, or retry a full page at a different resolution.
+            if !has("SLV1-") && (short < 384 || has("SLP1-")) {
+                let scale = min(3, Double(long < 1500 ? 1800 : 1250) / Double(long))
+                let width = Int((Double(w) * scale).rounded()), height = Int((Double(h) * scale).rounded())
+                if let ctx = try? canvas(width, height) {
+                    ctx.interpolationQuality = short < 180 ? .none : .high
+                    ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                    if let adjusted = ctx.makeImage() { read(adjusted) }
+                }
+            }
+        }
+        if text && !has("ST-") {
             let handler = VNImageRequestHandler(cgImage: image)
             let ocr = VNRecognizeTextRequest()
             ocr.recognitionLevel = .accurate
