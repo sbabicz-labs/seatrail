@@ -248,3 +248,86 @@ func samplePDF() throws -> Data {
         #expect(try await vault.trace(url: pdf).matches.isEmpty)
     }
 }
+
+@Test func printMargin() async throws {
+    let options = Options(style: .hidden, layered: true, printMargin: true)
+    let vault = try Vault(url: nil, create: .software)
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for format in [Format.pdf, .png] {
+        let input = try format == .pdf ? samplePDF() : imageFile(sampleImage())
+        let doc = try await vault.add(Codec(input, as: format), name: "Survey")
+        let a = try await vault.issue(doc, to: "First", options: options)
+        let b = try await vault.issue(doc, to: "Second", options: options)
+        #expect(a.recovery?.printMargin == true && a.recovery?.optical == true)
+        let data = try await vault.issuedBytes(a)
+        let image: CGImage
+        if format == .pdf {
+            let paper = try Paper(data)
+            #expect(paper.document.page(at: 1)?.string?.contains("Research report 2") == true)
+            image = try paper.raster(index: 1, longest: 1800)
+        } else {
+            let copy = try Picture(data)
+            #expect(copy.image.width > 768 && copy.image.height == 512)
+            image = copy.image
+            #expect(try Picture(imageFile(image)).codes(thorough: false) == [a.id])
+        }
+        // Keep just one end of the strip, with no colored seals, metadata or text codes.
+        let side = format == .pdf ? 195 : image.width - 768
+        let cropped = try #require(image.cropping(to: CGRect(x: image.width - side, y: 0, width: side, height: side)))
+        let gray = try #require(CGContext(data: nil, width: 360, height: 360, bitsPerComponent: 8, bytesPerRow: 360,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        gray.draw(cropped, in: CGRect(x: 0, y: 0, width: 360, height: 360))
+        let scan = folder.appending(path: "crop.jpg")
+        try imageFile(#require(gray.makeImage()), jpeg: true).write(to: scan)
+        let hit = try await vault.trace(url: scan)
+        #expect(hit.matches.map(\.receipt) == [a])
+        #expect(hit.matches.first?.recovery?.printMargin == true)
+        #expect(hit.matches.first?.recovery?.optical == false)
+        let code = try #require(Picture.visibleCodes(cropped, text: false, layered: true).first)
+        #expect(code.hasPrefix("SLP1-"))
+        let mixed = try await vault.trace(code: code.lowercased())
+        #expect(mixed.matches.map(\.receipt) == [a])
+        #expect(a.id != b.id)
+    }
+}
+
+@Test func traceScannedWording() async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let vault = try Vault(url: nil, create: .software)
+    let source = try Codec(Data(routes().joined(separator: "\n").utf8), as: .txt)
+    let doc = try await vault.add(source, name: "Routes")
+    let approval = try await vault.approve(doc, pairs: "route | path")
+    let options = Options(style: .hidden, layered: true, printPDF: true)
+    let a = try await vault.issue(doc, to: "Forest", options: options, wording: approval)
+    _ = try await vault.issue(doc, to: "Lake", options: options, wording: approval)
+    let paper = try Paper(await vault.issuedBytes(a))
+    let bytes = NSMutableData()
+    let consumer = try #require(CGDataConsumer(data: bytes))
+    var box = CGRect(x: 0, y: 0, width: 524, height: 842)
+    let scan = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+    // Remove the scan strip, faint ink, searchable text and all file identifiers.
+    for i in 0..<paper.document.pageCount {
+        let page = try paper.raster(index: i, longest: 1800)
+        let width = Int(Double(page.width) * 0.88)
+        let gray = try #require(CGContext(data: nil, width: width, height: page.height, bitsPerComponent: 8,
+            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        gray.draw(page, in: CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        gray.flush()
+        let pixels = try #require(gray.data?.assumingMemoryBound(to: UInt8.self))
+        for offset in 0..<(width * page.height) { pixels[offset] = pixels[offset] < 168 ? 0 : 255 }
+        scan.beginPDFPage(nil)
+        scan.draw(try #require(gray.makeImage()), in: box)
+        scan.endPDFPage()
+    }
+    scan.closePDF()
+    let file = folder.appending(path: "scan.pdf")
+    try (bytes as Data).write(to: file)
+    let result = try await vault.trace(url: file)
+    #expect(result.matches.map(\.receipt) == [a])
+    let match = try #require(result.matches.first)
+    #expect(match.codeMatched == false && result.unknown.isEmpty)
+    #expect(match.recovery?.printMargin == nil && match.recovery?.optical == false)
+    #expect((match.recovery?.wordChoices ?? 0) >= 48)
+}

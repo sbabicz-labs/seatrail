@@ -124,9 +124,15 @@ struct Identity: Codable {
         let claim = try JSONDecoder().decode(Proof.Claim.self, from: proof.claim)
         guard claim.receipt.id == claim.stamp.code else { throw Problem.vault }
         _ = try validate(claim.stamp)
+        let options = claim.receipt.mark.options
+        guard (try? options.validate(for: claim.receipt.document.format)) != nil else { throw Problem.vault }
         if let evidence = claim.evidence {
-            guard evidence.valid, claim.receipt.mark.options.layered == true,
+            guard evidence.valid, options.layered == true,
+                  evidence.wording == nil || claim.receipt.document.format.supportsWording,
                   (claim.receipt.mark.options.shuffleList == true) == !evidence.order.isEmpty,
+                  options.usesMargin == (claim.receipt.recovery?.printMargin == true),
+                  options.usesGlyphWidths == ((claim.receipt.recovery?.glyphs ?? 0) >= 48),
+                  options.printPDF != true || claim.receipt.recovery?.sufficient == true,
                   claim.receipt.recovery == evidence.compare(evidence), claim.receipt.recovery?.found == true
             else { throw Problem.vault }
         } else if claim.receipt.mark.options.layered == true || claim.receipt.mark.options.shuffleList == true || claim.receipt.recovery != nil {

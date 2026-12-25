@@ -1,15 +1,21 @@
 import SwiftUI
 
 extension Vault {
-    func preview(_ document: Document, mark: Mark?, stamp: Stamp?) throws -> (CGImage?, String?, RecoveryReport?) {
+    func preview(_ document: Document, mark: Mark?, stamp: Stamp?, wording: Wording? = nil) throws -> (CGImage?, String?, RecoveryReport?) {
         let source: Codec
         var report: RecoveryReport?
         var order = [Data]()
         if let mark, let stamp {
-            let (copy, _, evidence) = try render(document, mark: mark, stamp: stamp)
+            let (copy, _, evidence) = try render(document, mark: mark, stamp: stamp, wording: wording)
             source = copy
             report = evidence.map { $0.compare($0) }
             order = evidence?.order ?? []
+            if let wording, document.format == .docx, let choices = evidence?.wording {
+                let changed = Set(choices.filter(\.changed).map(\.original))
+                let lines = wording.sites.filter { changed.contains($0.choice.original) }
+                    .map { "\($0.left) \($0.replacement) \($0.right)" }
+                return (nil, lines.joined(separator: "\n\n"), report)
+            }
         } else {
             source = try original(document)
         }
@@ -24,6 +30,7 @@ struct PreviewPane: View {
     let document: Document
     var mark: Mark?
     var stamp: Stamp?
+    var wording: Wording?
     var onVerified: ((Mark) -> Void)?
     @Environment(Workspace.self) private var workspace
     @State private var image: CGImage?
@@ -33,8 +40,10 @@ struct PreviewPane: View {
     @State private var zoomed = false
     @State private var pending = false
 
-    private var visual: Bool { document.format.image || document.format == .pdf }
+    private var visual: Bool { document.format.image || document.format == .pdf || mark?.options.printPDF == true }
     private var title: String {
+        if mark?.options.printPDF == true { return "Print PDF · first page" }
+        if document.format == .docx && wording != nil { return "New wording · first copy" }
         if mark?.options.shuffleList == true { return "Shuffled list" }
         if document.format.text { return mark == nil ? "Text excerpt" : "Copy excerpt" }
         if !visual { return mark == nil ? document.format.rawValue.uppercased() : "Mark preview" }
@@ -83,12 +92,13 @@ struct PreviewPane: View {
         }
         .overlay(alignment: .bottomLeading) {
             if let report, !pending, failure == nil {
-                Label(report.description, systemImage: "checkmark.circle.fill")
+                Label(mark?.options.printPDF == true ? "Print layers verified" : report.description,
+                      systemImage: "checkmark.circle.fill")
                     .font(.label(11)).foregroundStyle(Color.sea).lineLimit(2)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Color.paper.opacity(0.96), in: .rect(cornerRadius: 10))
                     .padding(10).padding(.trailing, 35)
-                    .help("Read back from this preview. Each recipient gets a different mark.")
+                    .help(report.description).accessibilityLabel("Verified marks. \(report.description)")
             }
         }
         .overlay(alignment: .bottomTrailing) {
@@ -111,7 +121,7 @@ struct PreviewPane: View {
             failure = nil
             do {
                 if mark != nil { try await Task.sleep(for: .milliseconds(170)) }
-                let preview = try await vault.preview(document, mark: mark, stamp: stamp)
+                let preview = try await vault.preview(document, mark: mark, stamp: stamp, wording: wording)
                 try Task.checkCancellation()
                 (image, excerpt, report) = preview
                 if let mark, report != nil { onVerified?(mark) }
@@ -123,6 +133,7 @@ struct PreviewPane: View {
             if let image {
                 VStack {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    if let report { Text(report.description).font(.label(12)).foregroundStyle(Color.sea) }
                     Button("Done") { zoomed = false }.buttonStyle(.small).keyboardShortcut(.defaultAction)
                 }.padding(20).frame(width: 770, height: 650).background(Color.canvas)
             }

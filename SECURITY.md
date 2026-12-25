@@ -28,6 +28,8 @@ The master key lives in a non-synchronizing login Keychain item. In Secure Encla
 - **⌘L** closes the app's workspace and releases the vault. The login Keychain may remain unlocked. Lock the Mac when leaving it unattended. Rebuilds or upgrades can prompt for Keychain access again. Verify the binary before granting it.
 - Treat exports as plaintext. The share sheet sends a file only through the service you choose. Avoid shared or synchronized folders unless intended. Keep names out of visible marks and CLI arguments when possible. File metadata, print previews, terminal output, other apps and clipboard history may expose sensitive data.
 - Layered recovery can change wrapping, exact search, accessibility and layout. The list option changes the sequence of whole bullet items. Restrict it to explicitly unordered items. **Trace copied text** reads the clipboard only when selected and does not save the pasted passage in the vault.
+- **Approved wording** changes the document. Review every eligible use. Keep this option off for legal language, medical or safety instructions, quotations, identifiers and material that must remain verbatim. The CLI treats the supplied rules file as approval. Protect that plaintext file. The encrypted record includes digests of short word sequences that could be guessed if disclosed.
+- **Print PDF** reflows the memo. Print margins widen the output and carry a visible, copy-specific identifier. Test the recipient's reader, paper size and print settings before distribution.
 - Removing a document leaves its issued records intact. Forgetting an issued copy removes its local mapping and stored copy. Neither operation recalls an export or securely erases backups.
 
 ## Trust boundaries

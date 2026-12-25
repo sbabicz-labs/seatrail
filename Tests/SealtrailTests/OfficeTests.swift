@@ -143,3 +143,53 @@ func officeFixture(_ format: Format, text: String = "Test") throws -> OfficeArch
         #expect(!native.structure && native.spaces == 0 && native.tracking >= 48 && native.sufficient)
     }
 }
+
+@Test func glyphWidths() async throws {
+    let vault = try Vault(url: nil, create: .software)
+    let data = try officeFixture(.docx, text: passage).encoded()
+    let doc = try await vault.add(Codec(data, as: .docx), name: "Report.docx")
+    let style = Options(style: .hidden, layered: true, glyphWidths: true)
+    let a = try await vault.issue(doc, to: "First", options: style)
+    let b = try await vault.issue(doc, to: "Second", options: style)
+    let count = try #require(a.recovery?.glyphs)
+    #expect(count >= 48)
+    let file = "word/document.xml"
+    let marked = try OfficeArchive(try await vault.issuedBytes(a))
+    let body = try #require(marked.parts[file])
+    let root = try #require(XMLDocument(data: body, options: .nodeLoadExternalEntitiesNever).rootElement())
+    let paragraph = try #require(root.elements("p").first)
+    var restored = ""
+    for run in try paragraph.elements("r") {
+        guard let text = run.child("t"), let props = run.child("rPr") else { throw Problem.invalid }
+        restored += text.stringValue ?? ""
+        #expect(props.child("b") != nil && props.child("sz") != nil)
+        props.child("spacing")?.detach()
+    }
+    #expect(wordsOnly(restored) == wordsOnly(passage))
+    // Use a fresh package to discard every other identifier. Restore ordinary spacing.
+    var clean = try officeFixture(.docx)
+    let template = try #require(clean.parts[file])
+    let target = try #require(XMLDocument(data: template, options: .nodeLoadExternalEntitiesNever).rootElement())
+    let old = try #require(target.elements("p").first)
+    paragraph.detach()
+    let container = try #require(old.parent as? XMLElement)
+    container.replaceChild(at: old.index, with: paragraph)
+    let rebuilt = target.xmlString.precomposedStringWithCompatibilityMapping
+    clean.parts[file] = Data(rebuilt.utf8)
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = folder.appending(path: "Reformatted.docx")
+    try clean.encoded().write(to: path)
+    let result = try await vault.trace(url: path)
+    #expect(result.matches.map(\.receipt) == [a])
+    let report = try #require(result.matches.first?.recovery)
+    #expect(report.glyphs == count && report.tracking == 0 && report.spaces == 0 && !report.structure)
+    #expect(a.id != b.id)
+    #expect(result.matches.first?.codeMatched == false)
+    clean.parts[file] = Data(rebuilt.replacingOccurrences(of: #"w:val="98""#, with: #"w:val="102""#).utf8)
+    try clean.encoded().write(to: path)
+    #expect(try await vault.trace(url: path).matches.isEmpty)
+    let short = try await vault.add(Codec(officeFixture(.docx).encoded(), as: .docx), name: "Too short")
+    await #expect(throws: (any Error).self) { try await vault.issue(short, to: "Test", options: style) }
+    #expect(try await vault.library().receipts.count == 2)
+}

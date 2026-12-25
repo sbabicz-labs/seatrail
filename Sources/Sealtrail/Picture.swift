@@ -44,11 +44,16 @@ struct Picture {
         let w = image.width
         let h = image.height
         let band = Int(Imprint.band(mark.options.style, width: CGFloat(w)))
-        let ctx = try Self.canvas(w, h + band)
+        let margin = mark.options.printMargin == true ? try plan.map(PrintMargin.init) : nil
+        let extra = Int(margin?.width(for: CGSize(width: w, height: h), pdf: false) ?? 0)
+        guard w + extra <= 16384, h + band <= 16384, (w + extra) * (h + band) <= 32_000_000
+        else { throw Problem.tooLarge }
+        let ctx = try Self.canvas(w + extra, h + band)
         ctx.draw(image, in: CGRect(x: 0, y: band, width: w, height: h))
         ctx.flush()
         guard let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { throw Problem.invalid }
-        PixelMark.embed(mark.code, in: .init(start: pixels, count: w * h * 4), width: w, height: h)
+        PixelMark.embed(mark.code, in: .init(start: pixels, count: ctx.width * h * 4), width: ctx.width, height: h)
+        try margin?.draw(in: ctx, strip: CGRect(x: w, y: 0, width: extra, height: h + band))
         if band > 0 {
             try Imprint.draw(mark, in: ctx, size: CGSize(width: w, height: h + band), band: CGFloat(band))
         }
@@ -138,16 +143,18 @@ struct Picture {
         var found = Set<String>()
         func scan(_ image: CGImage) {
             let request = VNDetectBarcodesRequest()
-            request.symbologies = [.qr]
+            request.symbologies = layered ? [.qr, .aztec] : [.qr]
             guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return }
             for barcode in request.results ?? [] {
                 guard let value = barcode.payloadStringValue else { continue }
-                if layered && value.hasPrefix("SLV1-") && LayerEvidence.isTag(value) { found.insert(value) }
+                if layered, LayerEvidence.isTag(value),
+                   (barcode.symbology == .qr && value.hasPrefix("SLV1-")) ||
+                   (barcode.symbology == .aztec && value.hasPrefix("SLP1-")) { found.insert(value) }
                 found.formUnion(Mark.codes(in: value))
             }
         }
         scan(image)
-        if layered, !found.contains(where: LayerEvidence.isTag), let contrast = chroma(image) { scan(contrast) }
+        if layered, !found.contains(where: { $0.hasPrefix("SLV1-") }), let contrast = chroma(image) { scan(contrast) }
         if text && !found.contains(where: { $0.hasPrefix("ST-") }) {
             let handler = VNImageRequestHandler(cgImage: image)
             let ocr = VNRecognizeTextRequest()

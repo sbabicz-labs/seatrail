@@ -65,6 +65,7 @@ struct Paper {
 
     func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
         let seal = try plan.map(PageSeal.init)
+        let margin = mark.options.usesMargin ? try plan.map(PrintMargin.init) : nil
         let output = NSMutableData()
         let info = [kCGPDFContextKeywords: mark.code, kCGPDFContextCreator: "Sealtrail"]
         guard let consumer = CGDataConsumer(data: output),
@@ -77,13 +78,17 @@ struct Paper {
                 }
                 let (ref, size) = try page(index)
                 let band = Imprint.band(mark.options.style, width: size.width, pdf: true)
-                var paper = CGRect(x: 0, y: 0, width: size.width, height: size.height + band)
+                let extra = margin?.width(for: size, pdf: true) ?? 0
+                let content = CGSize(width: size.width, height: size.height + band)
+                var paper = CGRect(x: 0, y: 0, width: size.width + extra, height: content.height)
+                guard max(paper.width, paper.height) <= 14400 else { throw Problem.tooLarge }
                 let box = Data(bytes: &paper, count: MemoryLayout<CGRect>.size)
                 ctx.beginPDFPage([kCGPDFContextMediaBox: box] as CFDictionary)
                 defer { ctx.endPDFPage() }
                 let body = CGRect(origin: CGPoint(x: 0, y: band), size: size)
                 draw(ref, in: ctx, box: body)
-                try Imprint.draw(mark, in: ctx, size: paper.size, band: band)
+                try Imprint.draw(mark, in: ctx, size: content, band: band)
+                try margin?.draw(in: ctx, strip: CGRect(x: size.width, y: 0, width: extra, height: paper.height))
                 try seal?.draw(in: ctx, box: body, pdf: true, background: raster(index: index, longest: 384))
             }
             if output.length > Data.fileLimit { throw Problem.tooLarge }
@@ -143,6 +148,14 @@ extension Paper {
                 let residual = (widths[font] ?? []).map { abs($0 - width) }
                 guard let best = residual.min(), best <= 0.055 else { return [] }
                 return residual.indices.filter { residual[$0] <= best + 0.025 }
+            }, width: { offset in
+                guard let plain = rich.attribute(.font, at: offset - 1, effectiveRange: nil) as? NSFont,
+                      let glyph = rich.attribute(.font, at: offset - 2, effectiveRange: nil) as? NSFont,
+                      plain.fontName == "HelveticaNeue", glyph.fontName == plain.fontName,
+                      abs(plain.pointSize - 12) < 0.001 else { return nil }
+                // PDFKit reports the mean of the horizontal and vertical scales.
+                let delta = glyph.pointSize - plain.pointSize
+                return abs(abs(delta) - 0.12) < 0.001 ? delta > 0 : nil
             })
         }
     }

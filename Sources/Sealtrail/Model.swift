@@ -18,7 +18,7 @@ extension Data {
     var hex: String { map { String(format: "%02X", $0) }.joined() }
     static let fileLimit = 64 * 1024 * 1024
 
-    static func readFile(_ url: URL) throws -> Data {
+    static func readFile(_ url: URL, limit: Int = fileLimit) throws -> Data {
         guard url.isFileURL else { throw Problem.invalid }
         let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw Problem("Choose a readable local file, not a symbolic link.") }
@@ -28,9 +28,9 @@ extension Data {
         guard fstat(file.fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
             throw Problem.invalid
         }
-        guard info.st_size <= fileLimit else { throw Problem.tooLarge }
-        guard let data = try file.read(upToCount: fileLimit + 1), !data.isEmpty else { throw Problem.invalid }
-        guard data.count <= fileLimit else { throw Problem.tooLarge }
+        guard (1...fileLimit).contains(limit), info.st_size <= limit else { throw Problem.tooLarge }
+        guard let data = try file.read(upToCount: limit + 1), !data.isEmpty else { throw Problem.invalid }
+        guard data.count <= limit else { throw Problem.tooLarge }
         guard data.count == info.st_size else { throw Problem("This file changed during import. Try again.") }
         return data
     }
@@ -67,6 +67,7 @@ enum Format: String, Codable, CaseIterable {
     }
 
     var output: Format { image ? .png : self }
+    var supportsWording: Bool { self == .txt || self == .md || self == .docx }
     var text: Bool { self == .txt || self == .md || self == .rtf }
     var styles: [Style] {
         switch self {
@@ -102,14 +103,33 @@ struct Options: Codable, Equatable {
     var named = false
     var layered: Bool?
     var shuffleList: Bool?
+    var printMargin: Bool?
+    var glyphWidths: Bool?
+    var printPDF: Bool?
+
+    var usesMargin: Bool { printMargin == true || printPDF == true }
+    var usesGlyphWidths: Bool { glyphWidths == true || printPDF == true }
+    func output(for format: Format) -> Format { printPDF == true ? .pdf : format.output }
 
     var caption: String {
+        if printPDF == true { return "Print PDF" }
+        if printMargin == true { return "Print margin" }
+        if glyphWidths == true { return "Glyph widths" }
         if shuffleList == true { return "Shuffled list" }
         if layered != true { return style.title }
         return (style == .hidden ? "No label" : style.title) + " + layers"
     }
 
     func validate(for format: Format) throws {
+        if printPDF == true && (layered != true || format != .txt) {
+            throw Problem("A print PDF requires layered recovery on a plain TXT document.")
+        }
+        if printMargin == true && (layered != true || !(format.image || format == .pdf)) {
+            throw Problem("Print margins require layered recovery on a PDF or image.")
+        }
+        if glyphWidths == true && (layered != true || format != .docx) {
+            throw Problem("Glyph widths require layered recovery on a Word document.")
+        }
         if shuffleList == true && (layered != true || (format != .txt && format != .md)) {
             throw Problem("Shuffling an unordered list requires layered recovery on a TXT or Markdown file.")
         }
@@ -178,9 +198,10 @@ struct Receipt: Codable, Identifiable, Equatable {
     var pixels: RasterSize?
     var recovery: RecoveryReport?
     var id: String { mark.code }
+    var output: Format { mark.options.output(for: document.format) }
     var filename: String {
         let stem = mark.options.style == .hidden ? "Copy-" + digest.prefix(6).hex : mark.code
-        return "\(stem).\(document.format.output.rawValue)"
+        return "\(stem).\(output.rawValue)"
     }
 }
 

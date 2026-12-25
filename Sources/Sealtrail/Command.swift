@@ -14,18 +14,26 @@ enum Sealtrail {
       sealtrail add FILE...               Import originals into the encrypted library
       sealtrail list                      List originals and their IDs
       sealtrail issue FILE_OR_ID --to NAME [--to NAME ...] --out DIRECTORY
-                      [--style hidden|footer|qr|tiled] [--layered] [--shuffle-list] [--named]
+                      [--style hidden|footer|qr|tiled] [--named] [--layered]
+                      [--print-margin] [--print-pdf] [--glyph-widths] [--wording FILE] [--shuffle-list]
       sealtrail copies                    List issued copies
       sealtrail export CODE --out DIRECTORY
       sealtrail trace FILE                Identify an issued copy or screenshot
       sealtrail trace -                   Read a UTF-8 excerpt from standard input
-      sealtrail trace --code CODE         Look up a trace code or page seal
+      sealtrail trace --code CODE         Look up a trace code or recovery identifier
 
     The default is an anonymous footer. Use --named to print a recipient name.
     QR and tiled marks require a PDF or image. Hidden text requires --layered.
     Layered recovery can change spacing or add faint page seals. Review before sharing.
-    With --layered, --shuffle-list varies the first eligible TXT or Markdown list.
-    Use only for 20–512 interchangeable bullet items whose order has no meaning.
+    With --layered, add one or more of these options.
+      --print-margin   Add a visible right margin with two monochrome marks (PDF or image).
+      --print-pdf      Typeset TXT with varied glyph widths, spacing, QR seals and a visible
+                       print margin. Up to five pages. Combine with --wording for approved edits.
+      --glyph-widths   Vary word widths in simple DOCX paragraphs. Check pagination.
+      --wording FILE   Approve word pairs for TXT, Markdown or DOCX. Use one source | alternative
+                       per line in a UTF-8 file. Review every use. This changes the words.
+      --shuffle-list   Vary the first eligible TXT or Markdown list.
+                       Use only for 20–512 interchangeable bullet items whose order has no meaning.
     Images are delivered as PNG. Outputs are readable, not access-controlled.
     Results are JSON lines. Trace exits 2 when no issued copy matches.
     """
@@ -133,8 +141,10 @@ enum Sealtrail {
                 document = try await vault.add(url: URL(fileURLWithPath: args[1]))
             }
             try request.options.validate(for: document.format)
+            var wording: Wording?
+            if let pairs = request.pairs { wording = try await vault.approve(document, pairs: pairs) }
             for name in request.names {
-                let copy = try await vault.issue(document, to: name, options: request.options)
+                let copy = try await vault.issue(document, to: name, options: request.options, wording: wording)
                 try await vault.export(copy, to: request.folder.appending(path: copy.filename))
                 try emit(Export(filename: copy.filename, receipt: copy))
             }
@@ -169,6 +179,7 @@ enum Sealtrail {
 struct IssueRequest {
     let names: [String]
     let options: Options
+    let pairs: String?
     let folder: URL
 
     init(_ args: [String]) throws {
@@ -178,15 +189,23 @@ struct IssueRequest {
         var named = false
         var layered: Bool?
         var shuffleList: Bool?
+        var printMargin: Bool?
+        var printPDF: Bool?
+        var glyphWidths: Bool?
+        var pairFile: URL?
         var iterator = args.makeIterator()
-        let usage = Problem("Use --to NAME, --out DIRECTORY and optional --style hidden|footer|qr|tiled, --layered, --shuffle-list or --named.")
+        let usage = Problem("Use --to NAME and --out DIRECTORY. See sealtrail --help for marking options.")
         while let flag = iterator.next() {
             if flag == "--named" && !named { named = true; continue }
             if flag == "--layered" && layered == nil { layered = true; continue }
             if flag == "--shuffle-list" && shuffleList == nil { shuffleList = true; continue }
+            if flag == "--print-margin" && printMargin == nil { printMargin = true; continue }
+            if flag == "--print-pdf" && printPDF == nil { printPDF = true; continue }
+            if flag == "--glyph-widths" && glyphWidths == nil { glyphWidths = true; continue }
             guard let value = iterator.next(), !value.hasPrefix("--") else { throw usage }
             switch flag {
             case "--to": names.append(try checkedName(value))
+            case "--wording" where pairFile == nil: pairFile = URL(fileURLWithPath: value)
             case "--out" where folder == nil: folder = URL(fileURLWithPath: value)
             case "--style" where style == nil:
                 guard let parsed = Style(rawValue: value) else { throw usage }
@@ -195,12 +214,21 @@ struct IssueRequest {
             }
         }
         guard let folder, !names.isEmpty, Set(names).count == names.count else { throw usage }
-        if shuffleList == true && layered != true { throw Problem("List shuffling requires --layered.") }
+        if layered != true && (shuffleList == true || printMargin == true || printPDF == true || glyphWidths == true || pairFile != nil) {
+            throw Problem("Print options, glyph widths, approved wording and list shuffling require --layered.")
+        }
+        if let pairFile {
+            guard let text = String(data: try Data.readFile(pairFile, limit: 8192), encoding: .utf8) else {
+                throw Problem("Use a UTF-8 file of word pairs.")
+            }
+            pairs = text
+        } else { pairs = nil }
         guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
             throw Problem("Choose an existing output folder.")
         }
         self.folder = folder
-        self.options = Options(style: style ?? .footer, named: named, layered: layered, shuffleList: shuffleList)
+        self.options = Options(style: style ?? .footer, named: named, layered: layered, shuffleList: shuffleList,
+                               printMargin: printMargin, glyphWidths: glyphWidths, printPDF: printPDF)
         self.names = names
     }
 }

@@ -21,6 +21,7 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 4. Rename one of the exported files in Finder. Drop it into **Trace a copy**. Try a screenshot that includes a faint page seal and excludes the footer, then compare the results.
 5. Open **Pilot programme.txt**, choose **Create copies** and select **No label**. This turns on **Layered recovery**. Export a copy. Open the exported text, copy several paragraphs and choose **Trace copied text** in **Trace a copy**.
 6. Try the same sample with [list shuffling](docs/layered-recovery.md#optional-list-order). Copy just the field inventory, remove the bullet symbols and keep each entry on its own line. Trace the copied text again.
+7. On the same memo, choose **Approved wording → Try sample pairs**. Review the highlighted sentences and approve only if either word fits each use. Turn on **Typeset a print PDF** to combine those choices with spacing, glyph widths, faint page seals and a visible scan margin.
 
 ![A local trace identifies the assigned copy and explains the limits of the match.](docs/matched.png)
 
@@ -28,7 +29,7 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 | --- | --- |
 | Exact copy found | The file's SHA-256 matches a verified, signed issuance record. Renaming leaves that match intact. |
 | Trace code found | A recovered or manually entered code matches a record. A code can be transplanted. Check the document and distribution history independently. |
-| Recovery marks found | A page seal, Office identifier, spacing pattern or list order matches a signed record. The file may have changed. |
+| Recovery marks found | An optical or Office identifier, a typography pattern, approved word choices or list order matches a signed record. The file may have changed. |
 | Multiple marks found | Review all the candidates. Never select a recipient based on the first match. |
 | Original, unknown or no match | No recipient can be assigned from the available evidence. Try the original file, a clearer image or a complete visible code. |
 
@@ -118,7 +119,7 @@ Drag originals into **Documents** or press **⌘O**. Files are copied into the v
 | DOCX | Invisible, Fine print | Bookmark and document properties, with optional footer text. Review pagination. |
 | PPTX | Invisible, Fine print | A hidden or visible shape per slide and document properties. Check for overlap. |
 | XLSX | Invisible, Fine print | A hidden defined name and document properties. Optional footers appear in print layout. |
-| UTF-8 TXT, Markdown, RTF | Fine print, No label with layers | Fine print adds the code at the end. RTF is re-encoded. |
+| UTF-8 TXT, Markdown, RTF | Fine print, No label with layers | Fine print adds the code at the end. RTF is re-encoded. TXT can also produce a searchable print PDF. |
 
 **QR seal** carries only the code. **Tiled** repeats the label across the content and includes a QR footer. Prefer these for screenshots and paper. **Invisible** avoids a visible label. Metadata stripping, format conversion, cropping, transcription and printing may defeat marks. Pixel changes may be perceptible. For unsupported formats, export an unprotected, flattened PDF first.
 
@@ -128,10 +129,14 @@ Files must be regular local files up to 64 MiB. Additional [format limits](docs/
 
 Turn on **Layered recovery** when you expect an excerpt, edited copy or screenshot. Check the first preview for the marks Sealtrail could read back. Each recipient gets a fresh pattern. **No label** omits a printed code or name. Spacing changes and page seals can still be visible.
 
-- **PDFs and images** get faint QR seals inside the content, positioned to avoid busy areas. They carry a random identifier. The footer remains independent.
+- **PDFs and images** get faint QR seals inside the content, positioned to avoid busy areas. They carry a random identifier. The footer remains independent. **Add a visible print margin** puts two black-and-white Aztec symbols in a new strip on the right. This widens the page or image.
 - **Text, Word and PowerPoint** can carry patterns in inter-word spaces and character spacing. They can affect wrapping, search and accessibility. Use ordinary prose. Keep layers off for exact text, source code and layout-sensitive material.
-- **Office files** also get a separate identifier in file properties and document structure. Spreadsheet cells and formulas stay intact.
+- **Office files** also get a separate identifier in file properties and document structure. Spreadsheet cells and formulas stay intact. In Word, **Vary glyph widths** scales selected words to 98% or 102%. Check line and page breaks.
+- **Approved wording** lets you supply alternatives for eligible words in TXT, Markdown or simple DOCX paragraphs. Review every use. Each copy changes half the distinct contexts, rounded down. Wording needs at least 48 matching contexts to identify a copy by itself. Keep it off for quotations, instructions and exact language.
+- **Typeset a print PDF** converts plain TXT into up to five searchable pages with spacing, small glyph-width changes, page seals and a scan margin. It works with or without approved wording. The original stays in your vault.
 - **Optional list shuffling** varies the first eligible TXT or Markdown bullet list. Use only for 20–512 interchangeable entries. Review the order before sharing. Keep it off for rankings, instructions and chronology.
+
+![The sender reviews proposed changes in context before approving word pairs.](docs/wording.png)
 
 If the copy cannot be verified, Sealtrail stops before saving it. Retyping, formatting cleanup or combining several copies can erase or mislead a trace. See [how the layers work, test results and limits](docs/layered-recovery.md).
 
@@ -163,10 +168,20 @@ For a long text document, you can issue a copy with no printed code and check a 
 "$tool" issue kit.md --to "Field team" --layered --shuffle-list --out outgoing
 ```
 
+For paper or text that might be retyped, choose the extra layers explicitly. For example, a UTF-8 `pairs.txt` containing `route | path` on one line authorizes that substitution wherever eligible. Supply the file only after confirming the alternative fits every eligible occurrence. You need at least two distinct contexts.
+
+```sh
+"$tool" issue report.pdf --to "Review group" --layered --print-margin --out outgoing
+"$tool" issue trails.docx --to "Review group" --layered --glyph-widths --wording pairs.txt --out outgoing
+"$tool" issue trails.txt --to "Review group" --layered --print-pdf --wording pairs.txt --out outgoing
+```
+
+See [how the layers performed with simulated scans, perspective distortion and OCR](docs/layered-recovery.md#printing-photography-and-ocr-simulations). Physical print and phone capture still need testing.
+
 Use `init enclave` for Secure Enclave. For a provisioned PIV card, list compatible public key fingerprints with `tokens` and use `init piv FINGERPRINT`. The app never writes to a card slot. Hardware support depends on the key, driver and token policies.
 
 - `issue` accepts a path or the document ID from `list`. Repeated imports of identical bytes reuse the stored original. Styles are `hidden`, `footer`, `qr` and `tiled`. Add `--named` to display the recipient on a visible mark.
-- `trace --code CODE` looks up a complete `ST-` code or `SLV1-` page seal. `export CODE --out DIRECTORY` recovers a saved copy, including after an interrupted export. Use an existing directory. Files are never overwritten.
+- `trace --code CODE` looks up a full trace code (`ST-`), page seal (`SLV1-`), print margin (`SLP1-`) or Office identifier (`SLX1-`). `export CODE --out DIRECTORY` recovers a saved copy, including after an interrupted export. Use an existing directory. Files are never overwritten.
 - Results use JSON Lines. Trace exits with `0` for one or more known matches, `2` for no known match and `1` for an error. Inspect `matches`, each `exact` flag, any `recovery` counts and `unknown` before drawing conclusions. The receipt describes issuance. The match describes evidence in the recovered file. Names and codes can appear in shell history, process arguments and output.
 
 ## Project

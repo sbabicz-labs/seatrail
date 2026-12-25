@@ -58,7 +58,7 @@ actor Vault {
     func add(_ input: Codec, name: String) throws -> Document {
         let digest = input.data.digest
         if let existing = try documents().first(where: { $0.digest == digest }) { return existing }
-        let scan = try input.inspect(layered: true)
+        let scan = try input.inspect(layered: true, readWords: input.format.text || input.format == .docx)
         guard scan.codes.isEmpty && scan.evidence.tags.isEmpty else { throw Problem.marked }
         if !scan.evidence.isEmpty, try !Self.find(scan, in: history()).matches.isEmpty {
             throw Problem.marked
@@ -85,24 +85,29 @@ actor Vault {
         return try Codec(bytes, as: document.format)
     }
 
-    func render(_ document: Document, mark: Mark, stamp: Stamp) throws -> (Codec, RasterSize?, LayerEvidence?) {
+    func approve(_ document: Document, pairs: String) throws -> Wording {
+        try original(document).approve(pairs)
+    }
+
+    func render(_ document: Document, mark: Mark, stamp: Stamp, wording: Wording? = nil) throws -> (Codec, RasterSize?, LayerEvidence?) {
         guard stamp.code == mark.code else { throw Problem.vault }
         let plan = mark.options.layered == true ? try keys.layers(for: stamp) : nil
-        let bytes = try original(document).marked(mark, plan: plan)
-        let copy = try Codec(bytes, as: document.format.output)
-        let scan = try copy.inspect(layered: plan != nil)
-        let hiddenText = document.format.text && mark.options.style == .hidden
+        let bytes = try original(document).marked(mark, plan: plan, wording: wording)
+        let copy = try Codec(bytes, as: mark.options.output(for: document.format))
+        let scan = try copy.inspect(thorough: mark.options.printPDF == true, layered: plan != nil, readWords: wording != nil)
+        let hiddenText = copy.format.text && mark.options.style == .hidden
         guard scan.codes == (hiddenText ? [] : [mark.code]) else {
             throw Problem("Could not read the mark back. No copy was saved.")
         }
-        return (copy, scan.pixels, try plan?.checked(scan.evidence))
+        return (copy, scan.pixels, try plan?.checked(scan.evidence, options: mark.options))
     }
 
-    func issue(_ document: Document, to name: String, options: Options, stamp draft: Stamp? = nil) throws -> Receipt {
+    func issue(_ document: Document, to name: String, options: Options, stamp draft: Stamp? = nil,
+               wording: Wording? = nil) throws -> Receipt {
         let name = try checkedName(name)
         let stamp = try draft ?? keys.generate()
         let mark = Mark(code: stamp.code, recipient: name, options: options)
-        let (copy, pixels, evidence) = try render(document, mark: mark, stamp: stamp)
+        let (copy, pixels, evidence) = try render(document, mark: mark, stamp: stamp, wording: wording)
         var receipt = Receipt(document: document, mark: mark, issued: .now, digest: copy.data.digest)
         receipt.pixels = pixels
         receipt.recovery = evidence.map { $0.compare($0) }
@@ -146,13 +151,16 @@ actor Vault {
         }
         else { format = .png }
         let scan = try Codec(bytes, as: format).inspect(thorough: true, layered: true,
-                                                       sizes: records.compactMap(\.receipt.pixels))
+                                                       sizes: records.compactMap(\.receipt.pixels),
+                                                       readWords: records.contains { $0.evidence?.wording != nil })
         return Self.find(scan, in: records)
     }
 
     func trace(excerpt: Data) throws -> Finding {
-        let scan = try Codec(excerpt, as: .txt).inspect(layered: true)
-        return try Self.find(scan, in: history())
+        let records = try history()
+        let scan = try Codec(excerpt, as: .txt).inspect(layered: true,
+            readWords: records.contains { $0.evidence?.wording != nil })
+        return Self.find(scan, in: records)
     }
 
     func trace(code: String) throws -> Finding {
@@ -162,7 +170,7 @@ actor Vault {
         let tag = text.uppercased()
         if LayerEvidence.isTag(tag) { scan.evidence.tags.insert(tag) }
         guard !scan.codes.isEmpty || !scan.evidence.tags.isEmpty else {
-            throw Problem("Paste a full trace code or page seal.")
+            throw Problem("Paste a full trace code or recovery identifier.")
         }
         return try Self.find(scan, in: history())
     }

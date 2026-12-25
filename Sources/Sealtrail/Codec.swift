@@ -39,6 +39,15 @@ struct Codec {
         return value
     }
 
+    func approve(_ pairs: String) throws -> Wording {
+        guard format.supportsWording else {
+            throw Problem("Approved wording requires a TXT, Markdown or Word document.")
+        }
+        let blocks = try format == .docx ? Office(data, format: format).prose() : [text()]
+        guard blocks.allSatisfy({ $0.utf8.count <= 1 << 20 }) else { throw Problem.tooLarge }
+        return try Wording(pairs, digest: data.digest, blocks: blocks, markdown: format == .md)
+    }
+
     func excerpt(order: [Data]) throws -> String? {
         guard format.text else { return nil }
         let body = try format == .rtf ? richText().string : text()
@@ -49,9 +58,14 @@ struct Codec {
         try inspect(thorough: thorough).codes
     }
 
-    func inspect(thorough: Bool = false, layered: Bool = false, sizes: [RasterSize] = []) throws -> Inspection {
+    func inspect(thorough: Bool = false, layered: Bool = false, sizes: [RasterSize] = [],
+                 readWords: Bool = false) throws -> Inspection {
         var result = Inspection()
-        func readRows(_ text: String) { ListOrder.read(text, into: &result.evidence.order) }
+        if readWords { result.evidence.wordSample = Wording.Sample() }
+        func readRows(_ text: String) {
+            ListOrder.read(text, into: &result.evidence.order)
+            result.evidence.wordSample?.read(text)
+        }
         switch format {
         case .pdf:
             let paper = try Paper(data)
@@ -87,15 +101,20 @@ struct Codec {
         return result
     }
 
-    func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
+    func marked(_ mark: Mark, plan: LayerPlan? = nil, wording: Wording? = nil) throws -> Data {
         guard (mark.options.layered == true) == (plan != nil) else { throw Problem.vault }
         try mark.options.validate(for: format)
+        if let wording {
+            guard plan != nil, format.supportsWording, wording.digest == data.digest else {
+                throw Problem("Word pairs require layered recovery and approval for this specific document.")
+            }
+        }
         let result: Data
         switch format {
         case .pdf: result = try Paper(data).marked(mark, plan: plan)
         case .docx, .pptx, .xlsx:
             var document = try Office(data, format: format)
-            result = try document.marked(mark, plan: plan)
+            result = try document.marked(mark, plan: plan, wording: wording)
         case .txt, .md:
             var label = mark.label
             if format == .md {
@@ -104,8 +123,17 @@ struct Codec {
             }
             var body = try text()
             if let plan {
+                if let wording {
+                    var blocks = [body]
+                    try plan.apply(wording, to: &blocks)
+                    body = blocks[0]
+                }
                 if mark.options.shuffleList == true {
                     body = try ListOrder.shuffled(body, plan: plan, markdown: format == .md)
+                }
+                if mark.options.printPDF == true {
+                    result = try Paper.typeset(body, mark: mark, plan: plan)
+                    break
                 }
                 body = WordSpacing.marked(body, plan: plan, markdown: format == .md)
             }

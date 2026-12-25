@@ -30,7 +30,7 @@ struct CopiesView: View {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(results) { receipt in
                             HStack(spacing: 15) {
-                                FileGlyph(format: receipt.document.format.output)
+                                FileGlyph(format: receipt.output)
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(receipt.mark.recipient).font(.label(15)).lineLimit(1)
                                     Text(receipt.document.name).font(.system(size: 13))
@@ -102,9 +102,9 @@ struct TraceView: View {
                     Button("Trace copied text", systemImage: "doc.on.clipboard") {
                         workspace.traceCopiedText()
                     }.buttonStyle(.small).help("Check the text on the clipboard once. Nothing is saved.")
-                    Text("Or enter a code or page seal").font(.label(14))
+                    Text("Or enter a code or seal").font(.label(14))
                     HStack(spacing: 8) {
-                        TextField("ST-… or SLV1-…", text: $code)
+                        TextField("ST-…, SLV1-…, SLP1-…", text: $code)
                             .font(.mono(12.5)).textFieldStyle(.plain).padding(9)
                             .background(Color.canvas, in: .rect(cornerRadius: 8))
                             .onSubmit { workspace.trace(code) }
@@ -126,7 +126,7 @@ struct TraceView: View {
                         detail: "A code can survive edits or be copied into another file.")
                     Divider()
                     TraceLegend(symbol: "square.3.layers.3d", title: "Layered recovery",
-                        detail: "Look for a page seal, Office identifier or spacing pattern. For excerpts, copy several paragraphs with the original spaces.")
+                        detail: "Check page and margin marks, Office identifiers, typography, approved wording or list order. Keep the original spacing if possible.")
                     Divider()
                     TraceLegend(symbol: "person.2", title: "What the record proves",
                         detail: "A match identifies the assigned copy. Check other evidence before drawing conclusions about a leak.")

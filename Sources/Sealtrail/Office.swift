@@ -73,9 +73,32 @@ struct Office {
         return result
     }
 
-    mutating func marked(_ mark: Mark, plan: LayerPlan? = nil) throws -> Data {
+    // Only plain paragraphs in the document body. Never substitute in tables, links or fields.
+    private func proseNodes(_ root: XMLElement) throws -> [XMLElement] {
+        guard format == .docx, let body = root.child("body"), body.uri == word else { throw Problem.invalid }
+        var nodes = [XMLElement]()
+        var size = 0
+        for case let paragraph as XMLElement in body.children ?? [] where paragraph.localName == "p" && paragraph.uri == word {
+            let children = (paragraph.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.localName != "pPr" }
+            guard children.count == 1, let run = children.first, run.localName == "r", run.uri == word,
+                  let t = run.child("t"), t.uri == word, t.children?.allSatisfy({ $0.kind == .text }) == true,
+                  run.child("rPr")?.child("rPrChange") == nil, run.child("rPr")?.child("vanish") == nil,
+                  (run.children?.filter { $0.kind == .element }.count ?? 0) == (run.child("rPr") == nil ? 1 : 2),
+                  let text = t.stringValue, text.utf16.count <= 12_000 else { continue }
+            size += text.utf8.count
+            guard nodes.count < 4096, size <= 1 << 20 else { throw Problem.tooLarge }
+            nodes.append(t)
+        }
+        return nodes
+    }
+
+    func prose() throws -> [String] {
+        try proseNodes(part(main)).map { $0.stringValue ?? "" }
+    }
+
+    mutating func marked(_ mark: Mark, plan: LayerPlan? = nil, wording: Wording? = nil) throws -> Data {
         try addKeywords(mark.code)
-        if let plan { try addRecovery(plan) }
+        if let plan { try addRecovery(plan, glyphWidths: mark.options.glyphWidths == true, wording: wording) }
         switch format {
         case .docx: try markWord(mark)
         case .xlsx: try markSheets(mark)
@@ -279,7 +302,7 @@ extension Office {
         return zip.parts.keys.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".xml") }.sorted()
     }
 
-    private mutating func addRecovery(_ plan: LayerPlan) throws {
+    private mutating func addRecovery(_ plan: LayerPlan, glyphWidths: Bool, wording: Wording?) throws {
         let tag = plan.tag(optical: false)
         let root = try properties(at: customPath, type: office + "/custom-properties",
             content: "application/vnd.openxmlformats-officedocument.custom-properties+xml",
@@ -301,8 +324,14 @@ extension Office {
             let body = try part(path)
             guard let comment = XMLNode.comment(withStringValue: tag) as? XMLNode else { throw Problem.invalid }
             body.addChild(comment)
+            if let wording {
+                let nodes = try proseNodes(body)
+                var blocks = nodes.map { $0.stringValue ?? "" }
+                try plan.apply(wording, to: &blocks)
+                for (node, block) in Swift.zip(nodes, blocks) where node.stringValue != block { node.stringValue = block }
+            }
             if format != .xlsx {
-                try OfficeSpacing(uri: format == .docx ? word : drawing).mark(body, plan: plan)
+                try OfficeSpacing(uri: format == .docx ? word : drawing).mark(body, plan: plan, glyphWidths: glyphWidths)
             }
             save(body, at: path)
         }

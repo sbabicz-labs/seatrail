@@ -99,6 +99,42 @@ enum Imprint {
     }
 }
 
+/// Two high-contrast symbols live outside the content so the page can be scanned in grayscale.
+struct PrintMargin {
+    private let symbol: CGImage
+
+    init(_ plan: LayerPlan) throws {
+        let filter = CIFilter.aztecCodeGenerator()
+        filter.message = Data(plan.printTag().utf8)
+        filter.correctionLevel = 33
+        guard let image = filter.outputImage, let block = CIContext().createCGImage(image, from: image.extent)
+        else { throw Problem.invalid }
+        symbol = block
+    }
+
+    func width(for size: CGSize, pdf: Bool) -> CGFloat {
+        let cells = CGFloat(symbol.width + 6)
+        if pdf { return min(82, max(52, min(size.width, size.height) * 0.135)) }
+        let scale = (min(size.width, size.height) * 0.135 / cells).rounded()
+        return cells * min(12, max(3, scale))
+    }
+
+    func draw(in ctx: CGContext, strip: CGRect) throws {
+        guard strip.height >= 2 * strip.width else { throw Problem("This page is too short for print margins.") }
+        let pad = strip.width * 3 / CGFloat(symbol.width + 6)
+        let side = strip.width - 2 * pad
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(strip)
+        ctx.interpolationQuality = .none
+        ctx.setShouldAntialias(false)
+        for y in [strip.minY, strip.maxY - strip.width] {
+            ctx.draw(symbol, in: CGRect(x: strip.minX + pad, y: y + pad, width: side, height: side))
+        }
+    }
+}
+
 struct PageSeal {
     static let dark = CGColor(red: 0.32, green: 0, blue: 0.32, alpha: 1)
     static let light = CGColor(red: 0.68, green: 1, blue: 0.68, alpha: 1)

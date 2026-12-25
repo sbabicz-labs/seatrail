@@ -8,6 +8,8 @@ struct Composer: View {
     @State private var options = Options()
     @State private var stamp: Stamp?
     @State private var verified: Mark?
+    @State private var wording: Wording?
+    @State private var reviewWords = false
     @State private var processing = false
     @State private var errorMessage: String?
     @State private var progress = ""
@@ -22,7 +24,7 @@ struct Composer: View {
 
     private var layerHint: String {
         switch document.format {
-        case .txt, .md: "Varies the width and number of spaces in prose. This can change wrapping and exact searches."
+        case .txt, .md: "Varied spaces can change line breaks and exact searches."
         case .rtf: "Varies spaces and character spacing in prose. Check line breaks and exact searches before sharing."
         case .docx, .pptx: "Adds a file identifier and varies spacing in simple prose. Review text layout before sharing."
         case .xlsx: "Adds an identifier to workbook properties and each worksheet. Cell values and formulas stay intact."
@@ -35,7 +37,13 @@ struct Composer: View {
         return VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: Binding(get: { enabled }, set: {
                 options.layered = $0 ? true : nil
-                if !$0 { options.shuffleList = nil }
+                if !$0 {
+                    options.shuffleList = nil
+                    options.printMargin = nil
+                    options.printPDF = nil
+                    options.glyphWidths = nil
+                    wording = nil
+                }
             })) {
                 Label("Layered recovery", systemImage: "square.3.layers.3d")
                     .font(.label(14)).foregroundStyle(enabled ? Color.sea : Color.ink)
@@ -49,6 +57,30 @@ struct Composer: View {
             .accessibilityHint(layerHint)
             Text(layerHint).font(.system(size: 12)).lineSpacing(2).foregroundStyle(Color.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if enabled && (document.format == .pdf || document.format.image) {
+                Divider()
+                Toggle("Add a visible print margin", isOn: Binding(
+                    get: { options.printMargin == true }, set: { options.printMargin = $0 ? true : nil }
+                )).toggleStyle(.checkbox).font(.label(12.5))
+                Text("Widens the page with two black and white marks for scans and photos.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if enabled && document.format == .txt {
+                Divider()
+                Toggle("Typeset a print PDF", isOn: Binding(
+                    get: { options.printPDF == true }, set: { options.printPDF = $0 ? true : nil }
+                )).toggleStyle(.checkbox).font(.label(12.5))
+                Text("Reflows up to five pages with varied glyph widths, faint QR seals and a visible scan margin.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            if enabled && document.format == .docx {
+                Divider()
+                Toggle("Vary glyph widths", isOn: Binding(
+                    get: { options.glyphWidths == true }, set: { options.glyphWidths = $0 ? true : nil }
+                )).toggleStyle(.checkbox).font(.label(12.5))
+                Text("Adjusts selected word widths by 2%. Check line and page breaks in Word.")
+                    .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
+            }
             if enabled && (document.format == .txt || document.format == .md) {
                 Divider()
                 Toggle("Shuffle the first eligible list", isOn: Binding(
@@ -64,13 +96,17 @@ struct Composer: View {
     }
 
     private var note: String {
+        if options.printPDF == true {
+            return options.style == .hidden ? "No label. The page seals and scan margin are visible."
+                : "Prints the label below each page. Check the new line and page breaks before sharing."
+        }
         switch options.style {
         case .hidden:
             if options.shuffleList == true {
-                return "No footer. The list order can still identify a copy if the spacing changes. Review the new order before sharing."
+                return "No footer. The new list order may identify a copy after spacing changes. Review before sharing."
             }
             if document.format.text {
-                return "No footer. Layered recovery needs enough varied prose. Collapsing spaces can remove the mark."
+                return "No footer. Use varied prose. Collapsing spaces can remove the spacing pattern."
             }
             if options.layered == true {
                 return "No name or footer. The extra recovery marks can change the appearance of your copy."
@@ -103,14 +139,18 @@ struct Composer: View {
             Divider()
             HStack(alignment: .top, spacing: 25) {
                 VStack(alignment: .leading, spacing: 12) {
-                    PreviewPane(document: document, mark: previewMark, stamp: stamp) { verified = $0 }
-                    Text(document.name).font(.label(14)).lineLimit(1).truncationMode(.middle)
-                    Text(document.format.output.rawValue.uppercased() + "  ·  " +
-                        (names.count > 1 ? "Preview for the first recipient" : "Readable in standard apps"))
-                        .font(.system(size: 12)).foregroundStyle(Color.muted)
+                    PreviewPane(document: document, mark: previewMark, stamp: stamp, wording: wording) { verified = $0 }
+                        .id(wording?.rules)
+                    HStack(spacing: 10) {
+                        Text(document.name).font(.label(14)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Text(options.output(for: document.format).rawValue.uppercased() +
+                            (names.count > 1 ? "  ·  First copy" : ""))
+                            .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize()
+                    }
                     layerSwitch
                 }.frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Recipients").font(.label(15))
@@ -155,9 +195,19 @@ struct Composer: View {
                             }
                         }
                         Text(note).font(.system(size: 12.5)).foregroundStyle(Color.muted).lineSpacing(2)
-                            .frame(height: 48, alignment: .topLeading)
+                            .frame(height: document.format.supportsWording ? 36 : 48, alignment: .topLeading)
                         Toggle("Print the recipient’s name on the copy", isOn: $options.named)
                             .disabled(options.style == .hidden).toggleStyle(.checkbox).font(.system(size: 13))
+                    }
+                    if options.layered == true && document.format.supportsWording {
+                        Button { reviewWords = true } label: {
+                            HStack {
+                                Label("Approved wording", systemImage: "text.magnifyingglass")
+                                Spacer()
+                                Text(wording.map { "\($0.choices.count) contexts" } ?? "Review pairs")
+                                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                            }.font(.label(12.5)).foregroundStyle(Color.sea).padding(.horizontal, 12).frame(height: 36).panel(10).contentShape(.rect)
+                        }.buttonStyle(.plain)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -194,6 +244,8 @@ struct Composer: View {
         .frame(width: 915, height: 660)
         .background(Color.canvas).foregroundStyle(Color.ink).tint(Color.sea)
         .interactiveDismissDisabled(processing)
+        .sheet(isPresented: $reviewWords) { WordingSheet(document: document, approved: $wording) }
+        .onChange(of: wording) { verified = nil }
         .task {
             if workspace.demo && recipients.isEmpty && document.name == "Northline · Field report.pdf" {
                 recipients = "Harbor East\nHarbor West"
@@ -225,7 +277,8 @@ struct Composer: View {
             do {
                 for (index, name) in batch.enumerated() {
                     progress = "Creating copy \(index + 1) of \(batch.count)…"
-                    let receipt = try await vault.issue(document, to: name, options: options, stamp: index == 0 ? stamp : nil)
+                    let receipt = try await vault.issue(document, to: name, options: options,
+                                                        stamp: index == 0 ? stamp : nil, wording: wording)
                     issued += 1
                     let url = folder.appending(path: receipt.filename)
                     try await vault.export(receipt, to: url)
