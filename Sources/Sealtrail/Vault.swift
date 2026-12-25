@@ -8,6 +8,10 @@ struct Library {
 }
 
 actor Vault {
+    // Vision's synchronous OCR may wait for work on Swift's cooperative pool.
+    private let queue = DispatchSerialQueue(label: "io.github.sbabicz-labs.sealtrail.vault")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     static var location: URL {
         URL.applicationSupportDirectory.appending(path: "Sealtrail/library.sqlite3")
     }

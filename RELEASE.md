@@ -14,7 +14,7 @@ The app has no third-party Swift packages, binary targets, plugins or bundled li
 
 ## 1. Check the release commit
 
-Update both bundle versions in `Resources/Info.plist` and review upgrade, compatibility and security notes. Test, check for secrets, inspect the staged diff and run `git diff --cached --check` before committing. Run `make release` in a clean checkout. It checks policy, runs tests with warnings as errors, builds both slices and verifies the app, ZIP and platform inventory. Confirm the account, remote and full commit before pushing.
+Update both bundle versions in `Resources/Info.plist` and review upgrade, compatibility and security notes. Test, check for secrets, inspect the staged diff and run `git diff --cached --check` before committing. Run `make release` in a clean checkout. It checks policy, runs tests with warnings as errors, repeats the two OCR tests with a constrained Swift worker pool, builds both slices and verifies the app, ZIP and platform inventory. Confirm the account, remote and full commit before pushing.
 
 Wait for **CI** on that exact `main` commit and verify any other checks. Confirm [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) are enabled. Stop if the target is ambiguous, a check fails, or the release or tag already exists.
 

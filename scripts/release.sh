@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 test -z "$(git status --porcelain)" || { echo "Use a clean checkout." >&2; exit 1; }
 scripts/policy.sh
 xcrun swift test -Xswiftc -warnings-as-errors
+# Recheck synchronous Vision requests while Swift has a single cooperative worker.
+LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 xcrun swift test --skip-build --filter 'listFromScreenshot|traceScannedWording'
 scripts/build.sh
 version=$(dist/sealtrail --version)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
