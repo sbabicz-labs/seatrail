@@ -112,16 +112,18 @@ struct PrintMargin {
         symbol = block
     }
 
+    // Core Image includes a quiet border. Leave one extra module on each side.
+    private var cells: CGFloat { CGFloat(symbol.width + 2) }
+
     func width(for size: CGSize, pdf: Bool) -> CGFloat {
-        let cells = CGFloat(symbol.width + 6)
         if pdf { return min(82, max(52, min(size.width, size.height) * 0.135)) }
         let scale = (min(size.width, size.height) * 0.135 / cells).rounded()
-        return cells * min(12, max(4, scale))
+        return cells * min(12, max(6, scale))
     }
 
     func draw(in ctx: CGContext, strip: CGRect) throws {
         guard strip.height >= 2 * strip.width else { throw Problem("This page is too short for print margins.") }
-        let pad = strip.width * 3 / CGFloat(symbol.width + 6)
+        let pad = strip.width / cells
         let side = strip.width - 2 * pad
         ctx.saveGState()
         defer { ctx.restoreGState() }
@@ -144,13 +146,14 @@ struct PageSeal {
         block = try Imprint.qrBlock(plan.tag(optical: true), seal: true)
     }
 
-    func draw(in ctx: CGContext, box: CGRect, pdf: Bool, background: CGImage) throws {
+    func draw(in ctx: CGContext, box: CGRect, pdf: Bool, background: CGImage, printMargin: Bool = false) throws {
         let span = min(box.width, box.height)
         guard span >= (pdf ? 160 : 384) else {
             throw Problem("This page is too small for repeated seals. Use a larger copy or turn off layered recovery.")
         }
         let modules = CGFloat(block.width)
-        let unit = pdf ? span * 0.15 / modules : max(3, (span * 0.15 / modules).rounded())
+        // Resizing a widened image leaves fewer pixels for the seals in its body.
+        let unit = pdf ? span * 0.15 / modules : max(printMargin ? 4 : 3, (span * 0.15 / modules).rounded())
         let side = unit * modules
         ctx.saveGState()
         defer { ctx.restoreGState() }

@@ -58,7 +58,8 @@ struct Picture {
             try Imprint.draw(mark, in: ctx, size: CGSize(width: w, height: h + band), band: CGFloat(band))
         }
         if let plan {
-            try PageSeal(plan).draw(in: ctx, box: CGRect(x: 0, y: band, width: w, height: h), pdf: false, background: image)
+            try PageSeal(plan).draw(in: ctx, box: CGRect(x: 0, y: band, width: w, height: h),
+                                    pdf: false, background: image, printMargin: margin != nil)
         }
         let output = NSMutableData()
         guard let stamped = ctx.makeImage(),
@@ -138,6 +139,20 @@ struct Picture {
         return ctx.makeImage()
     }
 
+    // Some Vision revisions need larger black and white modules after a JPEG resize.
+    private static func printCorner(_ image: CGImage) -> CGImage? {
+        let side = 384
+        guard image.width < side,
+              let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let pixels = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.flush()
+        for i in 0..<(side * side) { pixels[i] = pixels[i] < 135 ? 0 : 255 }
+        return ctx.makeImage()
+    }
+
     static func visibleCodes(_ image: CGImage, text: Bool = true, layered: Bool = false,
                              readRows: (String) -> Void = { _ in }) -> Set<String> {
         var found = Set<String>()
@@ -168,6 +183,7 @@ struct Picture {
                 for y in [0, h - side] where !has("SLP1-") {
                     if let corner = image.cropping(to: CGRect(x: w - side, y: y, width: side, height: side)) {
                         scan(corner)
+                        if !has("SLP1-"), let bw = printCorner(corner) { scan(bw) }
                     }
                 }
             }
@@ -176,7 +192,7 @@ struct Picture {
                 let scale = min(3, Double(long < 1500 ? 1800 : 1250) / Double(long))
                 let width = Int((Double(w) * scale).rounded()), height = Int((Double(h) * scale).rounded())
                 if let ctx = try? canvas(width, height) {
-                    ctx.interpolationQuality = short < 180 ? .none : .high
+                    ctx.interpolationQuality = .high
                     ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
                     if let adjusted = ctx.makeImage() { read(adjusted) }
                 }

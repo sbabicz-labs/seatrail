@@ -295,7 +295,7 @@ func samplePDF() throws -> Data {
 
 @Test func smallPrintJPEG() throws {
     let original = try Picture(imageFile(sampleImage()))
-    // This fixture lost its three-pixel modules after JPEG resizing.
+    // Smaller modules on this fixture failed on the CI runner after JPEG resizing.
     let plan = LayerPlan(secret: SymmetricKey(data: Data("synthetic local check 5".utf8).digest),
                          salt: Data(repeating: 19, count: 32))
     let mark = Mark(code: testCode, recipient: "Field group",
@@ -309,7 +309,8 @@ func samplePDF() throws -> Data {
         ctx.draw(copy.image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let jpeg = try Picture(imageFile(#require(ctx.makeImage()), jpeg: true))
         let found = Picture.visibleCodes(jpeg.image, text: false, layered: true)
-        #expect(found.contains(expected) && found.isSubset(of: plan.intended.tags))
+        #expect(found.contains(expected), "Missing print margin at \(width) pixels")
+        #expect(found.isSubset(of: plan.intended.tags))
     }
 }
 
