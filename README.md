@@ -2,7 +2,7 @@
 
 **Give each recipient a different copy.** When a file turns up elsewhere, drop it into Sealtrail to see which copy you issued, to whom and when.
 
-[Download v1.1.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/Sealtrail-1.1.0-macOS-universal.zip) · [Install](#install) · [YubiKeys](#yubikey-compatibility) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
+[Download v1.2.0 for macOS](https://github.com/sbabicz-labs/seatrail/releases/download/v1.2.0/Sealtrail-1.2.0-macOS-universal.zip) · [Install](#install) · [YubiKeys](#yubikey-compatibility) · [Command line](#command-line) · [Security](SECURITY.md) · [Layered recovery](docs/layered-recovery.md) · [Design and tests](docs/design.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/setup.png">
@@ -35,37 +35,37 @@ Sealtrail runs on macOS 26 or later. The SwiftUI app and CLI share a local SQLit
 
 ## Install
 
-[Sealtrail 1.1.0](https://github.com/sbabicz-labs/seatrail/releases/tag/v1.1.0) is a universal app for Apple silicon and Intel, built from [commit 6c7d31e](https://github.com/sbabicz-labs/seatrail/commit/6c7d31ed43883d41b0d2b6836b36da15f060219a). **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
+[Sealtrail 1.2.0](https://github.com/sbabicz-labs/seatrail/releases/tag/v1.2.0) is a universal app for Apple silicon and Intel, built from [commit 8f4a86d](https://github.com/sbabicz-labs/seatrail/commit/8f4a86dacef50981b54ae8aa1cf74206ed3f3b88). **The build is ad-hoc signed and has no Apple notarization.** Gatekeeper may block a download. Keep macOS protections enabled. Building locally from reviewed source is an alternative.
 
 In an **empty folder**, download the ZIP, verify the pinned SHA-256 and extract it using macOS tools. Stop if any check fails.
 
 ```sh
 (
   set -e
-  zip=Sealtrail-1.1.0-macOS-universal.zip
+  zip=Sealtrail-1.2.0-macOS-universal.zip
   curl --disable --fail --location --proto '=https' --output "$zip" \
-    "https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/$zip"
-  printf '%s  %s\n' 'd59e19be2808472421afbb7a5eecc1821eb8c91aefe8d66f9aacec4666248ef6' "$zip" | shasum -a 256 -c -
+    "https://github.com/sbabicz-labs/seatrail/releases/download/v1.2.0/$zip"
+  printf '%s  %s\n' 'bc28604f8e9d903279b2b35e063e341c6c0bda22d000557e4a9474ac96b39a0e' "$zip" | shasum -a 256 -c -
   ditto -x -k "$zip" .
   codesign --verify --strict --all-architectures Sealtrail.app
 )
 ```
 
-Move `Sealtrail.app` to Applications. To build locally, select Xcode 27.1, clone the repository, check out `6c7d31ed43883d41b0d2b6836b36da15f060219a` and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
+Move `Sealtrail.app` to Applications. To build locally, select Xcode 27.1, clone the repository, check out `8f4a86dacef50981b54ae8aa1cf74206ed3f3b88` and run `make test` followed by `make app`. The app is written to `dist/Sealtrail.app` with a CLI link at `dist/sealtrail`.
 
 <details>
 <summary>Verify the immutable release and all four assets using GitHub CLI</summary>
 
-Use a recent GitHub CLI in a separate empty directory. [GitHub's release attestation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) binds the tag, commit and uploaded files. The [app SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/Sealtrail-1.1.0.cdx.json) covers the ZIP, bundled files and direct macOS load commands. The [source SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.1.0/source.cdx.json) records the source scan.
+Use a recent GitHub CLI in a separate empty directory. [GitHub's release attestation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/verify-release-integrity) binds the tag, commit and uploaded files. The [app SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.2.0/Sealtrail-1.2.0.cdx.json) covers the ZIP, bundled files and direct macOS load commands. The [source SBOM](https://github.com/sbabicz-labs/seatrail/releases/download/v1.2.0/source.cdx.json) records the source scan.
 
 ```sh
 (
   set -e
   repo=sbabicz-labs/seatrail
-  tag=v1.1.0
+  tag=v1.2.0
   gh release verify "$tag" -R "$repo"
   gh release download "$tag" -R "$repo"
-  for asset in Sealtrail-1.1.0-macOS-universal.zip Sealtrail-1.1.0.cdx.json source.cdx.json SHA256SUMS
+  for asset in Sealtrail-1.2.0-macOS-universal.zip Sealtrail-1.2.0.cdx.json source.cdx.json SHA256SUMS
   do
     gh release verify-asset "$tag" "$asset" -R "$repo"
   done
@@ -127,7 +127,7 @@ Files must be regular local files up to 64 MiB. Additional [format limits](docs/
 
 ### Layered recovery
 
-Turn on **Layered recovery** when you expect an excerpt, edited copy or screenshot. Check the first preview for the marks Sealtrail could read back. Each recipient gets a fresh pattern. **No label** omits a printed code or name. Spacing changes and page seals can still be visible.
+Turn on **Layered recovery** when you expect an excerpt, edited copy or screenshot. Check the first preview for the marks Sealtrail could read back. Each recipient gets a fresh pattern. With layers enabled, **Invisible** appears as **No label**. This omits the printed trace code and recipient name. Spacing changes, faint seals and the optional print margin can still be visible.
 
 - **PDFs and images** get faint QR seals inside the content, positioned to avoid busy areas. They carry a random identifier. The footer remains independent. **Add a visible print margin** puts two black-and-white Aztec symbols in a new strip on the right. This widens the page or image.
 - **Text, Word and PowerPoint** can carry patterns in inter-word spaces and character spacing. They can affect wrapping, search and accessibility. Use ordinary prose. Keep layers off for exact text, source code and layout-sensitive material.
